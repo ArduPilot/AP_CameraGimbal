@@ -75,6 +75,8 @@ void ca_config_defaults(struct ca_config *config)
     config->survey.terrain_tol = 25;
     config->survey.min_speed = 5;
     config->survey.turn_deg = 15;
+    config->survey.radar_rate = 0;
+    config->survey.autostart = false;
     config->survey.aim = CA_SURVEY_AIM_ROWS;
     config->detect.gap = 32;
     config->detect.allow = CA_DETECT_CAPPED;
