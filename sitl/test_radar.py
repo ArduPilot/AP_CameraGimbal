@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Radar mode sweeps the yaw limit to limit and back, pitch level, and releases the gimbal when stopped."""
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from test_mavlink_parameters import connect, port, receive, stop, survey_status_path, wait_ready
+from test_sitl import request as siyi_request
+from pymavlink import mavutil
+
+M = mavutil.mavlink
+ROOT = Path(__file__).resolve().parents[1]
+MODE_RADAR = 2  # Survey mode with the radar pattern
+
+
+def run(binary):
+    with tempfile.TemporaryDirectory(prefix='radar-') as directory:
+        root = Path(directory)
+        cfg = root/'camera.ini'
+        cfg.write_text('[mavlink]\nsystem_id=42\n[survey]\npattern=radar\nautostart=true\n')
+        gp, cp, sp, up = (port() for _ in range(4))
+        env = dict(os.environ, CAMERA_APP_BACKEND='mt11', CAMERA_APP_CONFIG=str(cfg),
+                   CAMERA_APP_UART=f'udp://127.0.0.1:{gp}', CAMERA_APP_PORT=str(sp),
+                   CAMERA_APP_UNIGCS_PORT=str(up), CAMERA_APP_DISCOVERY_PORT=str(port()),
+                   CAMERA_APP_MAVLINK_TCP_PORT=str(cp), CAMERA_APP_MAVLINK_UDP_PORT='0',
+                   CAMERA_APP_RTSP_PORT=str(port()), CAMERA_APP_RAW_THERMAL_PORT=str(port()),
+                   CAMERA_APP_CAPTURE_ROOT=str(root/'capture'), CAMERA_APP_RECORD_ROOT=str(root/'record'),
+                   CAMERA_APP_LOG_ROOT=str(root/'logs'), CAMERA_APP_READY_PATH=str(root/'camera.ready'))
+        for key in ('CAMERA_APP_SITL_VIDEO1', 'CAMERA_APP_SITL_VIDEO2', 'CAMERA_APP_SITL_TERRAIN'):
+            env.pop(key, None)
+        processes = []
+        link = fc = None
+        status_path = survey_status_path(cfg)
+        with (root/'test.log').open('w+') as log:
+            try:
+                processes.append(subprocess.Popen([sys.executable, str(ROOT/'sitl/gimbal_sim.py'),
+                    '--port', str(gp), '--ready-file', str(root/'gimbal.ready')], stdout=log, stderr=log))
+                wait_ready(root/'gimbal.ready', processes[-1])
+                processes.append(subprocess.Popen([str(binary)], env=env, stdout=log, stderr=log))
+                wait_ready(root/'camera.ready', processes[-1])
+                link = connect(f'tcp:127.0.0.1:{cp}')
+                receive(link, 'HEARTBEAT')
+                fc = connect(f'tcp:127.0.0.1:{cp}')
+                fc.mav.srcSystem, fc.mav.srcComponent = 42, 1
+
+                armed = [False]
+
+                def owner(ours=True):
+                    fc.mav.heartbeat_send(M.MAV_TYPE_FIXED_WING, M.MAV_AUTOPILOT_ARDUPILOTMEGA,
+                                          M.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED |
+                                          (M.MAV_MODE_FLAG_SAFETY_ARMED if armed[0] else 0), 10, M.MAV_STATE_ACTIVE)
+                    fc.mav.gimbal_manager_status_send(1000, 0, 154, 42, 154 if ours else 1, 0, 0)
+                    while fc.recv_match(blocking=False):
+                        pass
+
+                def command(command_id, params, expected=M.MAV_RESULT_ACCEPTED):
+                    link.mav.command_long_send(42, 100, command_id, 0, *(params + [0]*(7-len(params))))
+                    ack = receive(link, 'COMMAND_ACK', lambda m: m.command == command_id)
+                    assert ack.result == expected, ack
+
+                def status():
+                    return json.loads(status_path.read_text()) if status_path.exists() else {}
+
+                def state(predicate, timeout=3):
+                    deadline = time.monotonic()+timeout
+                    last = None
+                    while time.monotonic() < deadline:
+                        owner()
+                        last = status()
+                        if predicate(last):
+                            return last
+                        time.sleep(.05)
+                    raise AssertionError(last)
+
+                def attitude():
+                    with socket.create_connection(('127.0.0.1', sp), 2) as sock:
+                        yaw, pitch, roll = struct.unpack('<3h', siyi_request(sock, 20, 0x0d)[:6])
+                    return yaw/10, pitch/10
+
+                # Radar waits for the gimbal manager, then sweeps.
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
+                state(lambda s: s.get('mode') == MODE_RADAR)
+                state(lambda s: s['state'].startswith('radar sweeping'))
+
+                # Left, right, left: record the yaw extremes each leg reaches.
+                yaws, pitches, legs = [], [], []
+                deadline = time.monotonic()+90
+                while len(legs) < 3 and time.monotonic() < deadline:
+                    owner()
+                    yaw, pitch = attitude()
+                    yaws.append(yaw)
+                    pitches.append(pitch)
+                    sweeping = status().get('state', '')
+                    leg = 'left' if sweeping.endswith('left') else 'right' if sweeping.endswith('right') else None
+                    if leg and (not legs or legs[-1][0] != leg):
+                        legs.append([leg, yaw, yaw])
+                    elif leg:
+                        legs[-1][1] = min(legs[-1][1], yaw)
+                        legs[-1][2] = max(legs[-1][2], yaw)
+                    time.sleep(.05)
+                assert [leg[0] for leg in legs] == ['left', 'right', 'left'], legs
+                # Interior legs span (nearly) the whole range between the limits.
+                span = max(yaws)-min(yaws)
+                assert span > 100, (min(yaws), max(yaws))
+                assert max(abs(p) for p in pitches[len(pitches)//4:]) < 3, max(pitches, key=abs)
+                assert legs[1][2]-legs[1][1] > .8*span, legs
+
+                # Another controller taking the gimbal stops the sweep.
+                owner(False)
+                state(lambda s: s['state'].startswith('survey paused: gimbal takeover'))
+                time.sleep(.3)
+                before = attitude()
+                time.sleep(.4)
+                assert attitude() == before, 'gimbal still moving after takeover'
+
+                # Photo mode stops it too.
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 0])
+                state(lambda s: s['mode'] == 0)
+                time.sleep(.3)
+                before = attitude()
+                time.sleep(.4)
+                assert attitude() == before, 'gimbal still moving after leaving Radar'
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 3], M.MAV_RESULT_UNSUPPORTED)
+
+                # autostart=true: arming starts the sweep, disarming stops it again.
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 0])
+                state(lambda s: s['mode'] == 0)
+                armed[0] = True
+                state(lambda s: s['mode'] == MODE_RADAR and s['state'].startswith('radar'))
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                # Stop survey while armed is not undone by later heartbeats.
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 0])
+                state(lambda s: s['mode'] == 0)
+                time.sleep(1)
+                state(lambda s: s['mode'] == 0)
+                armed[0] = False
+                state(lambda s: s['mode'] == 0)
+                armed[0] = True
+                state(lambda s: s['mode'] == MODE_RADAR)
+                armed[0] = False
+                state(lambda s: s['mode'] == 0)
+                time.sleep(.3)
+                before = attitude()
+                time.sleep(.4)
+                assert attitude() == before, 'gimbal still moving after disarm'
+                print(f'PASS radar sweeps left/right/left between the yaw limits ({min(yaws):.0f}..{max(yaws):.0f} deg) with level pitch, stops on takeover and mode change, autostarts on arming and stops on disarm')
+            except BaseException:
+                log.flush()
+                log.seek(0)
+                print(log.read())
+                raise
+            finally:
+                if link:
+                    link.close()
+                if fc:
+                    fc.close()
+                for process in reversed(processes):
+                    stop(process)
+                status_path.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--camera', type=Path, default=ROOT/'build/sitl/camera-app')
+    run(parser.parse_args().camera.resolve())
