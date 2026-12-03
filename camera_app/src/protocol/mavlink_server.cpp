@@ -188,6 +188,7 @@ struct ca_mavlink_server {
     float target_alt_amsl_m;
     bool have_vehicle_armed;
     bool vehicle_armed;
+    bool survey_autostarted; // Survey was started by arming, so disarming stops it
     bool have_vehicle_attitude;
     bool have_vehicle_position;
     bool gimbal_information_announced;
@@ -225,6 +226,7 @@ static bool survey_running(const ca_mavlink_server *);
 static bool survey_acquiring(ca_mavlink_server *,float,float,const ca_gimbal_attitude &);
 static uint8_t set_camera_mode(ca_mavlink_server *, unsigned);
 static void survey_pause(ca_mavlink_server *, const char *);
+static void survey_arming(ca_mavlink_server *, bool, bool);
 static void survey_message(ca_mavlink_server *,const mavlink_message_t *);
 static uint8_t survey_capture_start(ca_mavlink_server *, int32_t, float);
 
@@ -1930,7 +1932,7 @@ static uint8_t handle_camera_command(struct ca_mavlink_server *server,
                                      (unsigned)params[0])
                    ? MAV_RESULT_ACCEPTED : MAV_RESULT_DENIED;
     case MAV_CMD_SET_CAMERA_MODE:
-        if (!isfinite(params[1]) || params[1]<0 || params[1]>2 || floorf(params[1])!=params[1]) return MAV_RESULT_UNSUPPORTED;
+        if (!isfinite(params[1]) || params[1]<0 || params[1]>3 || floorf(params[1])!=params[1]) return MAV_RESULT_UNSUPPORTED;
         return set_camera_mode(server,(unsigned)params[1]);
     case MAV_CMD_SET_CAMERA_ZOOM: {
         uint8_t result = set_zoom(server, params[0], params[1]);
@@ -2539,7 +2541,8 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
         if (value!=ca_config_param_get(&previous,i))
             ca_binlog_parameter(ca_config_param_name(i),value,true);
     }
-    if(memcmp(&next->survey,&previous.survey,sizeof(next->survey)) || !next->position_targeting || pipeline)
+    if(memcmp(&next->survey,&previous.survey,sizeof(next->survey)) ||
+       (!next->position_targeting && next->survey.pattern!=CA_SURVEY_RADAR) || pipeline)
         survey_pause(server,"survey paused: configuration changed");
     ca_calibration_reload(*next);
     server->settings = *next;
@@ -3213,6 +3216,7 @@ static void process_message(struct ca_mavlink_server *server,
         message->compid == MAV_COMP_ID_AUTOPILOT1) {
         bool armed = (mavlink_msg_heartbeat_get_base_mode(message) &
                       MAV_MODE_FLAG_SAFETY_ARMED) != 0U;
+        const bool was_armed = server->have_vehicle_armed && server->vehicle_armed;
         server->have_vehicle_armed = true;
         server->vehicle_armed = armed;
         server->vehicle_heartbeat_ms = monotonic_ms();
@@ -3236,6 +3240,7 @@ static void process_message(struct ca_mavlink_server *server,
                        server->system_id, armed ? "armed" : "disarmed");
             }
         }
+        survey_arming(server, was_armed, armed);
     }
     survey_message(server,message);
     if (message->msgid == MAVLINK_MSG_ID_HEARTBEAT) update_binlog(server, true);
