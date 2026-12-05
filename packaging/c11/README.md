@@ -1,13 +1,13 @@
 # SkyDroid C11 release build
 
-Build one **update.zip** for the stock microSD installer and the authenticated AP web UI. The target uses the installed 0.3.6 kernel, runtime libraries and gimbal MCU firmware. The release launcher starts the native camera service and web server. The media service provides H.264 video and an independent full-resolution JPEG encoder. The camera service reads gimbal attitude on ttyS2 and exposes a MAVLink gimbal device while feedback is fresh.
+Build one **update.zip** for the stock microSD installer and the authenticated AP web UI. The target uses the installed 0.3.6 or 0.3.8 kernel, runtime libraries and gimbal MCU firmware. The release launcher starts the native camera service and web server. The media service provides H.264 video and an independent full-resolution JPEG encoder. The camera service reads gimbal attitude on ttyS2 and exposes a MAVLink gimbal device while feedback is fresh.
 
     make c11 C11_VERSION=my-build
     make release RELEASE_TARGETS=C11
 
-The first command writes `build/c11/my-build/update.zip`. The release publisher writes `release/<version>/SkyDroid_C11/update.zip` with its guide and checksum. C11 is an opt-in release target because it requires the stock camera images. The build requires Python, Jefferson, mkfs.jffs2, unsquashfs, an ARMv7 hard-float Linux toolchain. Override `C11_ROOTFS`, `C11_LIBDIR` or `C11_APPFS` if using a different source for these inputs.
+The first command writes `build/c11/my-build/update.zip`. The release publisher writes `release/<version>/SkyDroid_C11/update.zip` with its guide and checksum. C11 is an opt-in release target because the flash image in the package is rebuilt from SkyDroid's stock appfs, which the build downloads. The build requires Python, Jefferson (`pip install jefferson`) and mkfs.jffs2. Install the toolchain with `python3 tools/install_build_environment.py --targets c11`: it is a glibc 2.35 ARMv7 hard-float toolchain matching the camera's glibc, and it is separate from the A8 one.
 
-Place the extracted stock 0.3.6 images `rootfs.squash.bin.raw` and `appfs.jffs2.nor.bin.raw` in `build/c11/vendor/`, or pass explicit `C11_ROOTFS` and `C11_APPFS` paths. Install the project A8 build environment for its ARM toolchain and common dependencies.
+The camera app links against stand-in `libhdal.so` and `libvendor_isp.so` generated from `tools/c11_vendor_symbols.txt` (the camera supplies the real libraries), so no vendor libraries are needed to build. `make c11` runs `tools/fetch_c11_vendor.py`, which downloads SkyDroid's published 0.3.8 `update.zip` (`http://file.skydroid.xin/camera/c11/0_3_8/update.zip`, the address the SkyDroid Device Helper uses), checks it against a pinned SHA-256 and extracts `appfs.jffs2.nor.bin.raw` into `build/c11/vendor/`. The stock 0.3.6 appfs also works; pass `C11_APPFS` to use another copy. A new vendor function the app starts to use must be added to `tools/c11_vendor_symbols.txt`, or linking fails.
 
 ## Zoom and mounting
 
