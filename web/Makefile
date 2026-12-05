@@ -27,6 +27,13 @@ ifeq ($(shell uname -s),Darwin)
 override WEB_CXXFLAGS += -include $(abspath ../include/apcam/posix_compat.h) -Wno-deprecated-declarations
 endif
 LDFLAGS ?= -static
+# Encrypted-at-rest secrets (include/apcam/secret_store.h) link the Mbed TLS that `make -C ../camera_app mbedtls
+# CAMERA_BACKEND=<camera>` builds. The C11, C13 and host test builds use them; the other cameras keep plaintext
+# secrets until they are added here (and to SECRET_STORE_BACKENDS in camera_app/Makefile).
+secret_store_flags = -DAPCAM_SECRET_STORE=1 -isystem ../camera_app/build/$(1)/mbedtls/include
+secret_store_libs = ../camera_app/build/$(1)/mbedtls/lib/libtfpsacrypto.a
+../camera_app/build/host/mbedtls/stamp:
+	$(MAKE) -C ../camera_app mbedtls-host
 TEST_ROOT := $(CURDIR)/tests/runtime
 HOST_TEST := tests/mt11-web-host
 RPI_HOST_CHECK := tests/rpi-web-host
@@ -102,9 +109,9 @@ $(A8_HOST_CHECK): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $
 	$(call progress,Linking $@)
 	$(HOST_CXX) $(WEB_CXXFLAGS) -DAPCAM_TARGET=APCAM_TARGET_A8 -o $@ $< -lm
 
-$(HOST_TEST): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
+$(HOST_TEST): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) ../camera_app/build/host/mbedtls/stamp Makefile
 	$(call progress,Linking $@)
-	$(HOST_CXX) $(WEB_CXXFLAGS) $(APCAM_CPPFLAGS) -DMT11_WEB_TEST -DWEBROOT_PATH='"$(TEST_ROOT)/webroot"' \
+	$(HOST_CXX) $(WEB_CXXFLAGS) $(APCAM_CPPFLAGS) $(call secret_store_flags,host) -DMT11_WEB_TEST -DWEBROOT_PATH='"$(TEST_ROOT)/webroot"' \
 		-DAPP_DIR='"$(TEST_ROOT)/app"' \
 		-DMEDIA_ROOT='"$(TEST_ROOT)/mnt"' \
 		-DCONFIG_PATH='"$(TEST_ROOT)/app/config.ini"' \
@@ -123,7 +130,7 @@ $(HOST_TEST): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEB
 		-DSOC_TSENSOR_MAP_OFFSET=0 \
 		-DSESSION_PATH='"$(TEST_ROOT)/sessions"' \
 		-DCAMERA_READY_PATH='"$(TEST_ROOT)/camera-app.ready"' \
-		-o $@ $< -lm
+		-o $@ $< $(call secret_store_libs,host) -lm
 
 sitl: $(SITL_TARGET)
 
@@ -232,7 +239,7 @@ C11_CROSS_COMPILE ?= arm-linux-
 C11_MAVLINK := ../camera_app/build/mavlink/all/include
 c11-web: mt11-web.cpp ../include/apcam/c11_bundle.h gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(C11_MAVLINK)/all/mavlink.h Makefile
 	$(call progress,Linking $@)
-	$(C11_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -Wno-unused-function -DAPCAM_TARGET=APCAM_TARGET_C11 -D_FILE_OFFSET_BITS=64 -I$(C11_MAVLINK) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter %.cpp,$^) -lm
+	$(C11_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -Wno-unused-function -DAPCAM_TARGET=APCAM_TARGET_C11 -D_FILE_OFFSET_BITS=64 -I$(C11_MAVLINK) $(call secret_store_flags,c11) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter %.cpp,$^) $(call secret_store_libs,c11) -lm
 
 .PHONY: c13-sensors-test
 c13-sensors-test:
@@ -282,4 +289,4 @@ rpi-web-test: $(RPI_HOST_CHECK)
 # C13 uses the factory uClibc runtime and the shared webroot.
 build/c13-web-nfs: override WEB_CXXFLAGS += -DAPCAM_HAVE_NFS=1
 c13-web build/c13-web-nfs: mt11-web.cpp c13/nfs.h c13/upgrade.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) z1mini_mavlink.h ../camera_app/build/mavlink/all/include/all/mavlink.h Makefile
-	$(CXX) $(WEB_CXXFLAGS) -Os -DAPCAM_TARGET=APCAM_TARGET_C13 -I../include -isystem ../camera_app/build/mavlink/all/include -s -o $@ $< -lm
+	$(CXX) $(WEB_CXXFLAGS) -Os -DAPCAM_TARGET=APCAM_TARGET_C13 -I../include $(call secret_store_flags,c13) -isystem ../camera_app/build/mavlink/all/include -s -o $@ $< $(call secret_store_libs,c13) -lm

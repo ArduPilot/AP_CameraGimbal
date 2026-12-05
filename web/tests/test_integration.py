@@ -17,6 +17,15 @@ import threading
 import time
 import urllib.parse
 
+
+def is_hash_of(line, password):
+    """web.pass holds $pbkdf2-sha256$<iterations>$<salt hex>$<hash hex> for the password."""
+    parts = line.strip().split("$")
+    if len(parts) not in (5, 6) or parts[1] != "pbkdf2-sha256":
+        return False
+    expected = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(parts[3]), int(parts[2]), 32)
+    return expected.hex() == parts[4]
+
 from test_parameters_browser import check_parameters_browser
 from test_reboot_browser import check_reboot_browser
 from test_live_language_browser import check_live_browser, check_language_browser, check_login_language_browser
@@ -29,7 +38,7 @@ shutil.rmtree(root, ignore_errors=True)
 (root / "app" / "dropbear").mkdir(parents=True)
 (root / "mnt").mkdir()
 shutil.copytree(Path(__file__).resolve().parents[1] / "webroot", root / "webroot")
-(root / "app" / "web.pass").write_text("initial-password\n", encoding="utf-8")
+(root / "app" / "web.pass").write_text("initial-password\n", encoding="utf-8")  # the server hashes it at start
 os.chmod(root / "app" / "web.pass", 0o600)
 (root / "app" / "dropbear" / "authorized_keys").write_text("", encoding="utf-8")
 (root / "app" / "config.ini").write_text(
@@ -882,7 +891,12 @@ try:
     status, proxy_body, _ = form("/parameters", "initial-password", csrf, valid_proxy)
     assert status == 200 and b"Parameters saved" in proxy_body
     proxy_config = (root / "app" / "camera.ini").read_text()
-    assert 'signing_passphrase = " a signing phrase "' in proxy_config
+    # The secrets are stored encrypted (enc:v1:...), with their key in secret.key beside the config.
+    assert re.search(r"^signing_passphrase = enc:v1:[A-Za-z0-9+/=]+$", proxy_config, re.M)
+    assert re.search(r"^publish_password = enc:v1:[A-Za-z0-9+/=]+$", proxy_config, re.M)
+    assert "a signing phrase" not in proxy_config and "publish&?=secret" not in proxy_config
+    assert (root / "app" / "secret.key").stat().st_mode & 0o777 == 0o600
+    assert (root / "app" / "secret.key").stat().st_size == 32
     assert 'video1_name = Front Camera' in proxy_config
 
     def input_value(page, name):
@@ -899,13 +913,48 @@ try:
     assert status == 200 and headers["Content-Type"].startswith("application/javascript")
     subprocess.run(["node", "--check"], input=validation_script, check=True)
     check_parameters_browser(loaded_proxy, validation_script)
+    # A lost key must not break the page: the secret fields say it has to be entered again.
+    key_file = root / "app" / "secret.key"
+    key_backup = key_file.read_bytes()
+    key_file.unlink()
+    _, lost_page, _ = request("GET", "/parameters", "initial-password")
+    assert b"Cannot be decrypted" in lost_page
+    key_file.write_bytes(key_backup)
+    key_file.chmod(0o600)
+    _, kept_page, _ = request("GET", "/parameters", "initial-password")
+    assert b"Cannot be decrypted" not in kept_page
     browser_proxy = dict(valid_proxy)
-    for name in ("proxy_signing_passphrase", "proxy_publish_password", "proxy_video1_name"):
-        browser_proxy[name] = input_value(loaded_proxy, name)
-        assert browser_proxy[name] == valid_proxy[name]
+    # A saved secret is never sent back: the box is empty with a placeholder, and an empty box keeps it.
+    for name in ("proxy_signing_passphrase", "proxy_publish_password"):
+        assert input_value(loaded_proxy, name) == ""
+        assert re.search(r'name="' + name + r'"[^>]* placeholder="Saved; enter a new one to replace it"',
+                         loaded_proxy.decode())
+        browser_proxy[name] = ""
+    browser_proxy["proxy_video1_name"] = input_value(loaded_proxy, "proxy_video1_name")
+    assert browser_proxy["proxy_video1_name"] == valid_proxy["proxy_video1_name"]
+    for secret in (b"a signing phrase", b"publish&amp;?=secret", b"publish&?=secret"):
+        assert secret not in loaded_proxy and secret not in proxy_body
     _, saved_proxy, _ = form("/parameters", "initial-password", csrf, browser_proxy)
     assert b"Parameters saved" in saved_proxy
     assert (root / "app" / "camera.ini").read_text() == proxy_config
+
+    # /raw shows <saved> for each secret, and posting it back keeps the stored value.
+    _, raw_page, _ = request("GET", "/raw", "initial-password")
+    assert b"a signing phrase" not in raw_page and b"publish" not in raw_page.replace(b"publish_password", b"")
+    raw_text = html.unescape(re.search(r"<textarea[^>]*>(.*?)</textarea>", raw_page.decode(), re.S).group(1)).lstrip("\n")
+    assert "signing_passphrase = <saved>" in raw_text and "publish_password = <saved>" in raw_text
+    status, _, _ = form("/config", "initial-password", csrf,
+                        {"config": raw_text.replace("video1_name = Front Camera", "video1_name = Rear Camera")})
+    assert status == 200
+    assert (root / "app" / "camera.ini").read_text() == proxy_config.replace("Front Camera", "Rear Camera")
+    status, _, _ = form("/config", "initial-password", csrf,
+                        {"config": raw_text.replace("signing_passphrase = <saved>", "signing_passphrase = \"new phrase\"")})
+    replaced = (root / "app" / "camera.ini").read_text()
+    sealed_line = lambda text, name: re.search(rf"^{name} = (enc:v1:\S+)$", text, re.M).group(1)
+    assert "new phrase" not in replaced
+    assert sealed_line(replaced, "signing_passphrase") != sealed_line(proxy_config, "signing_passphrase")
+    assert sealed_line(replaced, "publish_password") == sealed_line(proxy_config, "publish_password")
+    (root / "app" / "camera.ini").write_text(proxy_config)
     assert b'Secondary IPv4 address/prefix' in loaded_proxy
     assert b'placeholder="192.168.2.97/24"' not in loaded_proxy
     assert b'For example 192.168.144.27/24' in loaded_proxy
@@ -917,7 +966,7 @@ try:
                     {"network_secondary_address": "192.168.2.97"},
                     {"network_secondary_address": "192.0.2.25/33"},
                     {"network_gateway": "bad"}, {"proxy_host": "bad/host"},
-                    {"proxy_signing_passphrase": ""}, {"proxy_video2_port": "40001"},
+                    {"proxy_video2_port": "40001"},
                     {"proxy_video3_port": "40002"}, {"proxy_video3_name": ""},
                     {"proxy_video1_name": ""}, {"proxy_mavlink_port": "65536"}):
         _, invalid_body, _ = form("/parameters", "initial-password", csrf, dict(valid_proxy, **changes))
@@ -926,7 +975,9 @@ try:
             assert b"Optional second address, for example 192.168.20.25/24" in invalid_body
         assert (root / "app" / "camera.ini").read_text() == proxy_config
         for name, value in dict(valid_proxy, **changes).items():
-            if name.startswith("proxy_") and name not in ("proxy_enabled", "proxy_signing"):
+            if name in ("proxy_signing_passphrase", "proxy_publish_password"):
+                assert input_value(invalid_body, name) == "", name  # a rejected secret is not echoed either
+            elif name.startswith("proxy_") and name not in ("proxy_enabled", "proxy_signing"):
                 assert input_value(invalid_body, name) == value, name
     # Preserve even values after the first invalid field, without injecting HTML.
     rejected = dict(valid_proxy, brightness="101", proxy_host="changed.example.org",
@@ -958,9 +1009,16 @@ try:
     assert input_value(legacy_body, "network_secondary_address") == ""
     assert input_value(legacy_body, "network_gateway") == ""
     (root / "app" / "camera.ini").write_text(proxy_config)
-    # Restore disabled defaults, including clearing both optional secrets.
+    # Restore disabled defaults: empty secret boxes keep the secrets, and deleting their lines on /raw clears them.
     status, _, _ = form("/parameters", "initial-password", csrf, replacement_parameters)
-    assert status == 200 and (root / "app" / "camera.ini").read_text() == saved_config
+    kept = (root / "app" / "camera.ini").read_text()
+    assert status == 200 and "signing_passphrase" in kept and "publish_password" in kept
+    cleared = "".join(line for line in kept.splitlines(True) if not line.startswith(("signing_passphrase", "publish_password")))
+    status, _, _ = form("/config", "initial-password", csrf, {"config": cleared})
+    final = (root / "app" / "camera.ini").read_text()
+    assert status == 200 and "signing_passphrase" not in final and "publish_password" not in final
+    assert "enabled = false" in final
+    saved_config = final  # the baseline for the rejected saves below
 
     for invalid_id in ("-1", "256", "1.5"):
         invalid_parameters = dict(replacement_parameters, mavlink_system_id=invalid_id)
@@ -1153,7 +1211,7 @@ try:
         {"password": "new-secure-password", "confirmation": "wrong-password"},
     )
     assert status == 400
-    assert (root / "app" / "web.pass").read_text() == "initial-password\n"
+    assert is_hash_of((root / "app" / "web.pass").read_text(), "initial-password")
 
     status, body, _ = form(
         "/users/password",
@@ -1163,10 +1221,41 @@ try:
     )
     assert status == 200 and b"Admin password changed" in body
     password_path = root / "app" / "web.pass"
-    assert password_path.read_text() == "new-secure-password\n"
+    assert is_hash_of(password_path.read_text(), "new-secure-password")
     assert password_path.stat().st_mode & 0o777 == 0o600
     assert request("GET", "/users", "initial-password")[0] == 401
     assert request("GET", "/users", "new-secure-password")[0] == 200
+    assert (root / "sessions.basic").stat().st_mode & 0o777 == 0o600
+
+    # A plaintext web.pass (written by hand to reset the password) is accepted and becomes a hash.
+    password_path.write_text("reset-password\n")
+    os.chmod(password_path, 0o600)
+    assert request("GET", "/users", "reset-password")[0] == 200
+    assert is_hash_of(password_path.read_text(), "reset-password")
+    assert request("GET", "/users", "new-secure-password")[0] == 401
+    # A corrupt record never matches, not even the record text itself as the password.
+    for corrupt in ("$pbkdf2-sha256$5$00$00", "$pbkdf2-sha256$20000$zz$yy", "$pbkdf2-sha256$99999999999$00$00"):
+        password_path.write_text(corrupt + "\n")
+        assert request("GET", "/users", corrupt)[0] == 401
+        assert request("GET", "/users", "reset-password")[0] == 401
+    # The shipped password only lets the admin choose a new one.
+    password_path.write_text("ardupilot\n")
+    os.chmod(password_path, 0o600)
+    status, body, _ = request("GET", "/parameters", "ardupilot")
+    assert status == 403 and b"password it shipped with" in body
+    assert request("POST", "/reboot", "ardupilot")[0] == 403
+    status, body, _ = request("GET", "/users", "ardupilot")
+    assert status == 200 and b"password it shipped with" in body
+    assert is_hash_of(password_path.read_text(), "ardupilot") and password_path.read_text().endswith("$default\n")
+    status, body, _ = form("/users/password", "ardupilot", csrf,
+                           {"password": "second-secure-password", "confirmation": "second-secure-password"})
+    assert status == 200 and b"Admin password changed" in body
+    assert is_hash_of(password_path.read_text(), "second-secure-password") and "default" not in password_path.read_text()
+    assert request("GET", "/parameters", "second-secure-password")[0] == 200
+    assert request("GET", "/parameters", "ardupilot")[0] == 401
+    password_path.write_text("new-secure-password\n")
+    assert request("GET", "/users", "new-secure-password")[0] == 200
+    assert is_hash_of(password_path.read_text(), "new-secure-password")
 
     csrf = get_csrf("new-secure-password")
     key_blob = base64.b64encode(b"integration-test-public-key-material").decode()
@@ -1327,6 +1416,21 @@ try:
         time.sleep(0.05)
     assert not temporary.exists()
     assert not (root / "mnt" / interrupted_name).exists()
+
+    # A damaged web.pass is reseeded with the shipped password at startup, which then has to be changed.
+    server.terminate()
+    server.wait(timeout=5)
+    password_path.write_text("$pbkdf2-sha256$20000$zz$yy\n")
+    os.chmod(password_path, 0o600)
+    server = subprocess.Popen(
+        [str(binary), "-p", str(port)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env={**os.environ, "MT11_WEB_CAMERA_PORT": str(camera_port), "MT11_WEB_LIVE_PORT": str(live_port)})
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and "$zz$" in password_path.read_text():
+        time.sleep(0.05)
+    assert is_hash_of(password_path.read_text(), "ardupilot") and password_path.read_text().endswith("$default\n")
+    assert request("GET", "/parameters", "ardupilot")[0] == 403
+    assert request("GET", "/users", "ardupilot")[0] == 200
 
     print("PASS login sessions, languages, parameter migration, time sync, users, native live video/PTZ, sensors, capture gallery, SSH keys and firmware upload")
 finally:

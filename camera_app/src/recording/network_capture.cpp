@@ -65,7 +65,7 @@ static int new_file(int directory, unsigned slot)
     snprintf(temporary, sizeof(temporary), ".network-%u-%ld.tmp", slot, (long)getpid());
     // An old download retains its inode when a ring slot is replaced.
     (void)unlinkat(directory, temporary, 0);
-    int fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
+    int fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return -1;
     const pcap_header header {0xa1b2c3d4, 2, 4, 0, 0, snaplen, 113};
     if (write(fd, &header, sizeof(header)) != sizeof(header) ||

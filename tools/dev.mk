@@ -662,6 +662,7 @@ C13_WEB_BINARY = $(error NFS must be 0 or 1)
 endif
 .PHONY: c13-web
 c13-web: _generated | c13-toolchain-check
+	$(MAKE) -C camera_app mbedtls CAMERA_BACKEND=c13 CROSS_COMPILE="$(if $(findstring /,$(C13_UCLIBC_PREFIX)),$(abspath $(C13_UCLIBC_PREFIX)),$(C13_UCLIBC_PREFIX))"
 	$(MAKE) -C web $(C13_WEB_BINARY) CROSS_COMPILE="$(if $(findstring /,$(C13_UCLIBC_PREFIX)),$(abspath $(C13_UCLIBC_PREFIX)),$(C13_UCLIBC_PREFIX))"
 	mkdir -p build/c13
 	cp web/$(C13_WEB_BINARY) build/c13/c13-web

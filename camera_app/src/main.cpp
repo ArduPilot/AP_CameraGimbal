@@ -2,6 +2,10 @@
 #define _GNU_SOURCE
 #endif
 #include "apcam/target.h"
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#endif
 #include "apcam/APC_Timezone.h"
 #include "camera_app/APC_CameraApp.h"
 #include "apcam/APC_Resource.h"
@@ -786,6 +790,12 @@ APC_CameraApp::~APC_CameraApp()
 
 int main(int argc, char **argv)
 {
+#ifdef __linux__
+    /* A crash must not leave the credentials it holds in a core file. */
+    struct rlimit no_core = {0, 0};
+    setrlimit(RLIMIT_CORE, &no_core);
+    prctl(PR_SET_DUMPABLE, 0);
+#endif
 #ifdef CAMERA_APP_ZT30_RAM
     setvbuf(stdout,nullptr,_IONBF,0);
     int result;

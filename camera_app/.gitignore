@@ -22,6 +22,8 @@ tests/test_raw_thermal
 tests/test_raw_thermal_server
 tests/test_live_video_server
 tests/test_config
+tests/test_config_secrets
+tests/test_secret_store
 tests/test_still
 tests/test_autofocus
 tests/test_targeting

@@ -48,12 +48,19 @@ public:
             if(used==64) {compress();used=0;}
         }
     }
+    /* The raw 32-byte digest. The padding goes straight into the block (PBKDF2 finishes twice per iteration). */
+    void finish_raw(uint8_t out[32]) {
+        uint64_t bits=bytes*8;
+        block[used++]=0x80;
+        if(used>56) {memset(block+used,0,64-used);compress();used=0;}
+        memset(block+used,0,56-used);
+        for(unsigned i=0;i<8;i++)block[63-i]=uint8_t(bits>>(8*i));
+        compress();used=0;
+        for(unsigned i=0;i<8;i++)for(unsigned j=0;j<4;j++)out[4*i+j]=uint8_t(h[i]>>(24-8*j));
+    }
     std::string finish() {
-        uint64_t bits=bytes*8;uint8_t pad=0x80;update(&pad,1);pad=0;
-        while(used!=56)update(&pad,1);
-        uint8_t length[8];for(unsigned i=0;i<8;i++)length[7-i]=uint8_t(bits>>(8*i));
-        update(length,8);
-        char output[65];for(unsigned i=0;i<8;i++)snprintf(output+8*i,9,"%08x",h[i]);
+        uint8_t digest[32];finish_raw(digest);
+        char output[65];for(unsigned i=0;i<32;i++)snprintf(output+2*i,3,"%02x",digest[i]);
         return output;
     }
 };

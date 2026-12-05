@@ -192,7 +192,14 @@ CHECKS = r"""
     assert(document.getElementById('network-link').href.includes('198.51.100.27'), 'reconnect link has wrong address');
     rejected({proxy_host: ''}, 'proxy_host');
     rejected({proxy_host: 'rtsp://localhost'}, 'proxy_host');
+    const passphrase = field('proxy_signing_passphrase'), placeholder = passphrase.placeholder;
+    assert(placeholder, 'a saved passphrase shows a placeholder');
+    reset();
+    submit();
+    assert(blocked === false, 'an empty box keeps the saved passphrase');
+    passphrase.placeholder = '';
     rejected({proxy_signing_passphrase: ''}, 'proxy_signing_passphrase');
+    passphrase.placeholder = placeholder;
     rejected({proxy_video2_port: original.proxy_video1_port}, 'proxy_video2_port');
     rejected({proxy_video1_name: ''}, 'proxy_video1_name');
     rejected({main_alias: 'live/main'}, 'main_alias');

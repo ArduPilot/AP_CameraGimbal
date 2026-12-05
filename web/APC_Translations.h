@@ -608,6 +608,7 @@ enum string_id {
     S_USERS_UNMANAGED_MANY,
     S_USERS_LAST_KEY_NOTICE,
     S_PASSWORD_CHANGED,
+    S_DEFAULT_PASSWORD_CHANGE,
     S_KEY_ADDED_ONE,
     S_KEYS_ADDED_MANY,
     S_KEY_REMOVED,
@@ -783,6 +784,7 @@ enum string_id {
     S_UPLOAD_CRED_REMOVE,
     S_UPLOAD_CRED_SAVED,
     S_UPLOAD_CRED_REPLACE,
+    S_SECRET_LOST,
     S_UPLOAD_CRED_REMOVED,
     S_UPLOAD_NOW,
     S_UPLOAD_NOW_SENT,
@@ -829,7 +831,7 @@ static constexpr Translations translations = [] {
     result[S_LOGIN_USERNAME] = {"Username", "用户名", "ユーザー名"};
     result[S_LOGIN_PASSWORD] = {"Password", "密码", "パスワード"};
     result[S_LOGIN_BUTTON] = {"Log in", "登录", "ログイン"};
-    result[S_LOGIN_FIRST_TIME] = {"First time here? The username is <code>admin</code> and the password is <code>ardupilot</code> unless it has been changed on the Users page. The camera keeps the password in <code>%s</code>.", "首次使用？用户名为 <code>admin</code>，密码为 <code>ardupilot</code>（除非已在“用户”页面修改）。相机将密码保存在 <code>%s</code> 中。", "初めてお使いですか？ユーザー名は <code>admin</code>、パスワードは「ユーザー」ページで変更していない限り <code>ardupilot</code> です。パスワードはカメラ内の <code>%s</code> に保存されています。"};
+    result[S_LOGIN_FIRST_TIME] = {"First time here? The username is <code>admin</code> and the password is <code>ardupilot</code> unless it has been changed on the Users page. You will be asked to choose a new password after signing in. The camera keeps the password in <code>%s</code>.", "首次使用？用户名为 <code>admin</code>，密码为 <code>ardupilot</code>（除非已在“用户”页面修改）。登录后将要求您设置新密码。相机将密码保存在 <code>%s</code> 中。", "初めてお使いですか？ユーザー名は <code>admin</code>、パスワードは「ユーザー」ページで変更していない限り <code>ardupilot</code> です。サインイン後、新しいパスワードの設定を求められます。パスワードはカメラ内の <code>%s</code> に保存されています。"};
     result[S_LOGIN_SCRIPTED] = {"Scripted clients can keep using HTTP Basic authentication with the same credentials. This service is HTTP, not HTTPS; keep it on the isolated camera network.", "脚本客户端可继续使用相同凭据进行 HTTP Basic 认证。本服务使用 HTTP 而非 HTTPS，请仅在隔离的相机网络中使用。", "スクリプトからは同じ認証情報で HTTP Basic 認証を引き続き利用できます。このサービスは HTTPS ではなく HTTP です。隔離されたカメラ用ネットワーク内でのみ使用してください。"};
     result[S_LOGIN_EXPIRED] = {"The login form has expired; try again", "登录表单已过期，请重试", "ログインフォームの有効期限が切れました。もう一度お試しください"};
     result[S_LOGIN_INCORRECT] = {"Incorrect username or password", "用户名或密码错误", "ユーザー名またはパスワードが正しくありません"};
@@ -1323,7 +1325,7 @@ static constexpr Translations translations = [] {
     result[S_STATUS_UPGRADE_INSTALL_Z1] = {"The package is verified, installed into the application partition and the camera reboots. Settings and the web password are kept.", "升级包经校验后安装到应用分区，随后相机重启。设置和网页密码将被保留。", "パッケージは検証後にアプリ領域へインストールされ、カメラが再起動します。設定とウェブパスワードは保持されます。"};
     result[S_STATUS_REBOOT_CONFIRM] = {"I confirm this camera should reboot", "我确认要重启此相机", "このカメラを再起動することを確認しました"};
     result[S_STATUS_REBOOT_BUTTON] = {"Reboot camera", "重启相机", "カメラを再起動"};
-    result[S_STATUS_AUTH_NOTE] = {"Authentication user: <code>admin</code>. The password is read from <code>%s</code> for every request. This service is HTTP, not HTTPS; keep it on the isolated camera network.", "认证用户：<code>admin</code>。每次请求都会从 <code>%s</code> 读取密码。本服务使用 HTTP 而非 HTTPS，请仅在隔离的相机网络中使用。", "認証ユーザー: <code>admin</code>。パスワードはリクエストごとに <code>%s</code> から読み込まれます。このサービスは HTTPS ではなく HTTP です。隔離されたカメラ用ネットワーク内でのみ使用してください。"};
+    result[S_STATUS_AUTH_NOTE] = {"Authentication user: <code>admin</code>. The password is kept as a salted hash in <code>%s</code>. This service is HTTP, not HTTPS; keep it on the isolated camera network.", "认证用户：<code>admin</code>。密码以加盐哈希的形式保存在 <code>%s</code> 中。本服务使用 HTTP 而非 HTTPS，请仅在隔离的相机网络中使用。", "認証ユーザー: <code>admin</code>。パスワードはソルト付きハッシュとして <code>%s</code> に保存されています。このサービスは HTTPS ではなく HTTP です。隔離されたカメラ用ネットワーク内でのみ使用してください。"};
     result[S_TIME_SYNCED] = {"Camera time synchronized with browser", "相机时间已与浏览器同步", "カメラの時刻をブラウザと同期しました"};
     result[S_REBOOT_UNCONFIRMED] = {"Reboot confirmation was not checked", "未勾选重启确认", "再起動の確認にチェックが入っていません"};
     result[S_TITLE_REBOOTING] = {"%s rebooting", "%s 正在重启", "%s 再起動中"};
@@ -1446,6 +1448,7 @@ static constexpr Translations translations = [] {
     result[S_USERS_UNMANAGED_MANY] = {"%zu unrecognized authorized_keys lines preserved but not editable here.", "有 %zu 行无法识别的 authorized_keys 条目已保留，但无法在此编辑。", "認識できない authorized_keys の行が %zu 行あります。保持されますが、ここでは編集できません。"};
     result[S_USERS_LAST_KEY_NOTICE] = {"The last usable SSH key cannot be removed. Add and test a replacement before removing old keys. Existing SSH sessions are not closed.", "最后一个可用的 SSH 密钥无法删除。删除旧密钥前，请先添加并测试替代密钥。现有 SSH 会话不会被关闭。", "最後の有効な SSH 鍵は削除できません。古い鍵を削除する前に、代わりの鍵を追加して動作を確認してください。既存の SSH セッションは切断されません。"};
     result[S_PASSWORD_CHANGED] = {"Admin password changed; use it for the next login", "管理员密码已修改，下次登录时请使用新密码", "管理者パスワードを変更しました。次回のログインから新しいパスワードを使ってください"};
+    result[S_DEFAULT_PASSWORD_CHANGE] = {"This camera still has the password it shipped with. Choose a new admin password to continue.", "此相机仍在使用出厂密码。请设置新的管理员密码后再继续。", "このカメラは出荷時のパスワードのままです。続行するには新しい管理者パスワードを設定してください。"};
     result[S_KEY_ADDED_ONE] = {"1 SSH public key added", "已添加 1 个 SSH 公钥", "SSH 公開鍵を 1 件追加しました"};
     result[S_KEYS_ADDED_MANY] = {"%zu SSH public keys added", "已添加 %zu 个 SSH 公钥", "SSH 公開鍵を %zu 件追加しました"};
     result[S_KEY_REMOVED] = {"SSH public key removed", "SSH 公钥已删除", "SSH 公開鍵を削除しました"};
@@ -1633,6 +1636,7 @@ static constexpr Translations translations = [] {
     result[S_UPLOAD_CRED_SAVE] = {"Save credentials", "保存凭据", "認証情報を保存"};
     result[S_UPLOAD_CRED_REMOVE] = {"Remove credentials", "删除凭据", "認証情報を削除"};
     result[S_UPLOAD_CRED_SAVED] = {"Credentials saved. Now enter a folder name below.", "凭据已保存。请在下方输入文件夹名称。", "認証情報を保存しました。下にフォルダー名を入力してください。"};
+    result[S_SECRET_LOST] = {"Cannot be decrypted (secret.key is missing or changed); enter it again", "无法解密（secret.key 缺失或已更改）；请重新输入", "復号できません（secret.key がないか変更されています）。もう一度入力してください"};
     result[S_UPLOAD_CRED_REPLACE] = {"Saved; enter a new one to replace it", "已保存；输入新的内容可替换", "保存済み。置き換えるには新しく入力してください"};
     result[S_UPLOAD_DBX_HEADING] = {"Dropbox credentials", "Dropbox 凭据", "Dropbox の認証情報"};
     result[S_UPLOAD_DBX_HELP] = {"You create your own Dropbox app (Scoped access, App folder, with the files.metadata.read and files.content.write permissions), then run rclone authorize \"dropbox\" \"APP_KEY\" \"APP_SECRET\" on a computer with a browser and paste the token it prints here. The secret and token are stored on this device in a file only the camera software can read, and are never shown again.", "您需要自行创建 Dropbox 应用（Scoped access、App folder，并授予 files.metadata.read 和 files.content.write 权限），然后在有浏览器的电脑上运行 rclone authorize \"dropbox\" \"APP_KEY\" \"APP_SECRET\"，并将其输出的令牌粘贴到此处。密钥和令牌保存在本设备上仅相机软件可读的文件中，且不会再次显示。", "Dropbox アプリを自分で作成します（Scoped access、App folder、files.metadata.read・files.content.write の権限）。その後、ブラウザーのあるコンピューターで rclone authorize \"dropbox\" \"APP_KEY\" \"APP_SECRET\" を実行し、表示されたトークンをここに貼り付けます。シークレットとトークンは、カメラのソフトウェアだけが読めるファイルにこのデバイス上で保存され、再表示されません。"};

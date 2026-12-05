@@ -42,6 +42,9 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/resource.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -219,6 +222,7 @@ static char session_epoch[65];
 #endif
 
 #include "APC_StringBuffer.h"
+#include "../include/apcam/secret_store.h"
 #include "APC_WebRoot.h"
 #if APCAM_TARGET == APCAM_TARGET_Z1_MINI
 #include "APC_RecoveryPage.h"
@@ -1520,28 +1524,158 @@ static int hex_value(char c)
     return -1;
 }
 
-/* -1: password file missing or empty; 0: wrong; 1: matches admin */
+/* The cost of one password check; tune per camera so a check takes roughly 100-250 ms (--time-password-hash). */
+#ifndef PASSWORD_HASH_ITERATIONS
+#define PASSWORD_HASH_ITERATIONS 20000UL
+#endif
+
+/* The password the camera ships with. While it is in use the web pages only let the admin choose a new one. The
+ * SITL builds keep it, because their tests and tools sign in with it. */
+#define WEB_SHIPPED_PASSWORD "ardupilot"
+#if defined(MT11_WEB_SITL) || defined(WEB_PORTABLE_SITL)
+#define WEB_FORCE_PASSWORD_CHANGE 0
+#else
+#define WEB_FORCE_PASSWORD_CHANGE 1
+#endif
+
+static bool is_shipped_password(const char *password, size_t length)
+{
+    return length == sizeof(WEB_SHIPPED_PASSWORD) - 1 && memcmp(password, WEB_SHIPPED_PASSWORD, length) == 0;
+}
+
+/* Random per boot, never stored: keys the cache of accepted HTTP Basic logins. */
+static unsigned char basic_cache_key[32];
+
+static bool save_atomic_file(const char *path, const char *contents, size_t length, mode_t mode,
+                             char *error, size_t error_size);
+static int lock_user_files(char *error, size_t error_size);
+static bool session_valid(const char *token, const char *path);
+static bool add_session_token(const char *token, const char *path);
+
+/* The accepted Basic logins are kept like sessions, in a file of their own beside the sessions' */
+static const char *basic_cache_path(void)
+{
+    static char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s.basic", SESSION_PATH);
+    return path;
+}
+
+/* web.pass without its trailing newline, or NULL if missing or empty. The caller zeroes and frees it. */
+static char *read_password_line(size_t *length)
+{
+    size_t full;
+    char *password = read_file(PASSWORD_PATH, 512, &full);
+    if (password == NULL) return NULL;
+    *length = full;
+    while (*length > 0 && (password[*length - 1] == '\n' || password[*length - 1] == '\r')) password[--*length] = '\0';
+    if (*length == 0) {
+        apcam::secure_zero(password, full);
+        free(password);
+        return NULL;
+    }
+    return password;
+}
+
+/* Rewrites web.pass as a hash of the password, but only if the file still holds the line that was checked: a
+ * password changed meanwhile must not be overwritten with the old one. */
+static void store_password_hash(const char *password, size_t length, bool is_default,
+                                const char *expected, size_t expected_length)
+{
+    char error[128];
+    int lock_fd = lock_user_files(error, sizeof(error));
+    size_t current_length = 0;
+    std::string line;
+
+    if (lock_fd < 0) return;
+    char *current = read_password_line(&current_length);
+    if (current != NULL) {
+        if (current_length == expected_length && memcmp(current, expected, expected_length) == 0 &&
+            apcam::password_make(password, length, PASSWORD_HASH_ITERATIONS, is_default, &line))
+            (void)save_atomic_file(PASSWORD_PATH, line.data(), line.size(), 0600, error, sizeof(error));
+        apcam::secure_zero(current, current_length);
+        free(current);
+    }
+    close(lock_fd);
+}
+
+/* A plaintext web.pass (a new install, or one written by hand to reset the password) becomes a hash. */
+static void convert_password_file(void)
+{
+    size_t length;
+    char *line = read_password_line(&length);
+    apcam::password_record record;
+
+    if (line == NULL) return;
+    const apcam::password_kind kind = apcam::password_parse(line, length, &record);
+    if (kind == apcam::PASSWORD_PLAIN) {
+        store_password_hash(line, length, is_shipped_password(line, length), line, length);
+    } else if (kind == apcam::PASSWORD_CORRUPT) {
+        /* Nobody could sign in with a damaged record. Treat it as a missing one (the boot scripts seed the shipped
+         * password then): reseed it, and the shipped-password rule makes the next login choose a new password. */
+        fprintf(stderr, "%s is damaged: reset to the shipped password, which must be changed at the next login\n",
+                PASSWORD_PATH);
+        store_password_hash(WEB_SHIPPED_PASSWORD, strlen(WEB_SHIPPED_PASSWORD), true, line, length);
+    }
+    apcam::secure_zero(line, length);
+    free(line);
+}
+
+/* -1: password file missing or empty; 0: wrong; 1: matches admin. A hash can only be checked by deriving from the
+ * candidate; a corrupt record never matches. */
 static int check_password(const char *user, size_t user_len,
                           const char *candidate, size_t candidate_len)
 {
     size_t password_len;
-    char *password = read_file(PASSWORD_PATH, 512, &password_len);
-    bool valid;
+    char *password = read_password_line(&password_len);
+    apcam::password_record record;
+    bool valid = false;
 
     if (password == NULL) return -1;
-    while (password_len > 0 &&
-           (password[password_len - 1] == '\n' || password[password_len - 1] == '\r')) {
-        password[--password_len] = '\0';
+    const apcam::password_kind kind = apcam::password_parse(password, password_len, &record);
+    if (user_len == 5 && memcmp(user, "admin", 5) == 0) {
+        if (kind == apcam::PASSWORD_PLAIN) {
+            valid = constant_time_equal(candidate, candidate_len, password, password_len);
+        } else if (kind == apcam::PASSWORD_HASHED) {
+            apcam::password_record derived = record;
+            apcam::password_derive(candidate, candidate_len, &derived);
+            valid = constant_time_equal((const char *)derived.hash, sizeof(derived.hash),
+                                        (const char *)record.hash, sizeof(record.hash));
+            apcam::secure_zero(derived.hash, sizeof(derived.hash));
+        }
     }
-    if (password_len == 0) {
-        free(password);
-        return -1;
-    }
-    valid = user_len == 5 && memcmp(user, "admin", 5) == 0 &&
-            constant_time_equal(candidate, candidate_len, password, password_len);
-    memset(password, 0, password_len);
+    const bool shipped = valid && is_shipped_password(candidate, candidate_len);
+    if (valid && (kind == apcam::PASSWORD_PLAIN ||
+                  (kind == apcam::PASSWORD_HASHED && (record.iterations != PASSWORD_HASH_ITERATIONS ||
+                                                      record.is_default != shipped))))
+        store_password_hash(candidate, candidate_len, shipped, password, password_len);
+    apcam::secure_zero(password, password_len);
     free(password);
     return valid ? 1 : 0;
+}
+
+/* The cache entry for an accepted Basic login: HMAC of the stored hash line and the credentials, so changing the
+ * password drops every entry. Only a hashed password is cached (a plaintext one is cheap to check). */
+static bool basic_cache_token(const char *user, size_t user_len, const char *candidate, size_t candidate_len,
+                              char token[65])
+{
+    size_t length;
+    char *line = read_password_line(&length);
+    apcam::password_record record;
+    bool hashed = line != NULL && apcam::password_parse(line, length, &record) == apcam::PASSWORD_HASHED;
+
+    if (hashed) {
+        std::string message(line, length);
+        message.append("\n").append(user, user_len).append(":").append(candidate, candidate_len);
+        uint8_t mac[32];
+        apcam::hmac_sha256(basic_cache_key, sizeof(basic_cache_key), message.data(), message.size(), mac);
+        snprintf(token, 65, "%s", apcam::hex_encode(mac, sizeof(mac)).c_str());
+        apcam::secure_zero(&message[0], message.size());
+    }
+    if (line != NULL) {
+        apcam::secure_zero(line, length);
+        free(line);
+    }
+    return hashed;
 }
 
 static int authenticate_basic(const APC_HTTPRequest *request)
@@ -1559,9 +1693,18 @@ static int authenticate_basic(const APC_HTTPRequest *request)
     }
     colon = (char*)(memchr(decoded, ':', decoded_len));
     if (colon == NULL) return 0;
-    return check_password((const char *)decoded, (size_t)(colon - (char *)decoded),
-                          colon + 1,
-                          decoded_len - (size_t)(colon + 1 - (char *)decoded));
+    const char *user = (const char *)decoded, *candidate = colon + 1;
+    const size_t user_len = (size_t)(colon - (char *)decoded),
+                 candidate_len = decoded_len - (size_t)(colon + 1 - (char *)decoded);
+    char token[65];
+    const bool cacheable = basic_cache_token(user, user_len, candidate, candidate_len, token);
+    int result = 1;
+    if (!(cacheable && session_valid(token, basic_cache_path()))) {
+        result = check_password(user, user_len, candidate, candidate_len);
+        if (result == 1 && cacheable) (void)add_session_token(token, basic_cache_path());
+    }
+    apcam::secure_zero(decoded, sizeof(decoded));
+    return result;
 }
 
 static bool cookie_value(const APC_HTTPRequest *request, const char *name,
@@ -1625,10 +1768,10 @@ struct session_entry {
 
 /* the file must be the server's own regular, private file: a file another
  * local user planted at the predictable path must not supply sessions */
-static int open_session_file(int operation)
+static int open_session_file(int operation, const char *path)
 {
     struct stat st;
-    int fd = open(SESSION_PATH, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
 
     if (fd < 0) return -1;
     if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
@@ -1765,15 +1908,14 @@ static bool store_sessions(int fd, const struct session_entry *entries, size_t c
     return fsync(fd) == 0;
 }
 
-static bool create_session(char token[65])
+static bool add_session_token(const char *token, const char *path)
 {
     struct session_entry entries[MAX_SESSIONS];
     size_t count;
     int fd;
     bool ok;
 
-    if (!random_token(token)) return false;
-    fd = open_session_file(LOCK_EX);
+    fd = open_session_file(LOCK_EX, path);
     if (fd < 0) return false;
     if (!load_sessions(fd, entries, MAX_SESSIONS, &count)) {
         close(fd);
@@ -1792,7 +1934,12 @@ static bool create_session(char token[65])
     return ok;
 }
 
-static bool session_valid(const char *token)
+static bool create_session(char token[65])
+{
+    return random_token(token) && add_session_token(token, SESSION_PATH);
+}
+
+static bool session_valid(const char *token, const char *path)
 {
     struct session_entry entries[MAX_SESSIONS];
     size_t count;
@@ -1800,7 +1947,7 @@ static bool session_valid(const char *token)
     bool found = false;
 
     if (!valid_token_text(token)) return false;
-    fd = open_session_file(LOCK_SH);
+    fd = open_session_file(LOCK_SH, path);
     if (fd < 0) return false;
     if (!load_sessions(fd, entries, MAX_SESSIONS, &count)) count = 0;
     close(fd);
@@ -1820,7 +1967,7 @@ static bool destroy_session(const char *token)
     bool ok;
 
     if (!valid_token_text(token)) return true;
-    fd = open_session_file(LOCK_EX);
+    fd = open_session_file(LOCK_EX, SESSION_PATH);
     if (fd < 0) return false;
     if (!load_sessions(fd, entries, MAX_SESSIONS, &count)) {
         close(fd);
@@ -1838,25 +1985,28 @@ static bool destroy_session(const char *token)
  * 2: session cookie, copied to session_token. An Authorization header is
  * always judged on its own so scripted clients never fall back to a
  * cookie. */
-static int authenticate(const APC_HTTPRequest *request, char session_token[65])
+static int authenticate(const APC_HTTPRequest *request, char session_token[65], bool *shipped_password)
 {
     size_t length;
     size_t password_len;
-    char *password = read_file(PASSWORD_PATH, 512, &password_len);
+    char *password = read_password_line(&password_len);
+    apcam::password_record record;
 
     session_token[0] = '\0';
+    *shipped_password = false;
     if (password == NULL) return -1;
-    while (password_len > 0 &&
-           (password[password_len - 1] == '\n' || password[password_len - 1] == '\r')) {
-        password_len--;
+    if (WEB_FORCE_PASSWORD_CHANGE) {
+        const apcam::password_kind kind = apcam::password_parse(password, password_len, &record);
+        *shipped_password = kind == apcam::PASSWORD_PLAIN ? is_shipped_password(password, password_len)
+                                                          : kind == apcam::PASSWORD_HASHED && record.is_default;
     }
+    apcam::secure_zero(password, password_len);
     free(password);
-    if (password_len == 0) return -1;
     if (find_header_span(request, "Authorization", &length) != NULL) {
         return authenticate_basic(request) == 1 ? 1 : 0;
     }
     if (cookie_value(request, "session", session_token, 65) &&
-        session_valid(session_token)) {
+        session_valid(session_token, SESSION_PATH)) {
         return 2;
     }
     session_token[0] = '\0';
@@ -2515,6 +2665,10 @@ static bool collect_described_parameters(const APC_HTTPRequest *request,
             continue;
         }
         value = form_value(request, parameter->form_name, &value_length);
+        if (parameter->kind == PARAM_PASSWORD && value != NULL && value_length == 0) {
+            free(value); /* the page never shows a saved secret, so an empty box keeps it */
+            continue;
+        }
         bool valid = value != NULL && value_length < sizeof(updates[0].value);
         char normalized[160] = "";
         long integer_value;
@@ -2576,6 +2730,124 @@ static bool collect_described_parameters(const APC_HTTPRequest *request,
 
 
 
+/* The raw config page never shows a saved secret (the PARAM_PASSWORD parameters): the value reads "<saved>", and
+ * "<saved>" posted back means the stored value. Applies a line at a time to "key = value" lines of those keys. */
+#define RAW_SECRET_PLACEHOLDER "<saved>"
+
+static bool raw_secret_key(const char *section, const char *key)
+{
+    for (const struct parameter &parameter : replacement_parameters)
+        if (parameter.kind == PARAM_PASSWORD && !strcmp(parameter.section, section) && !strcmp(parameter.key, key))
+            return true;
+    return false;
+}
+
+/* The trimmed value of a "key = value" line in text[0, length), which is secret if the section/key says so. */
+static bool raw_secret_line(const char *section, const char *line, size_t length,
+                            const char **value, size_t *value_length, char *key, size_t key_size)
+{
+    const char *equals = (const char *)memchr(line, '=', length);
+    if (equals == NULL || line[0] == ';' || line[0] == '#') return false;
+    size_t key_length = (size_t)(equals - line);
+    while (key_length > 0 && (line[key_length - 1] == ' ' || line[key_length - 1] == '\t')) key_length--;
+    if (key_length == 0 || key_length >= key_size) return false;
+    memcpy(key, line, key_length);
+    key[key_length] = '\0';
+    if (!raw_secret_key(section, key)) return false;
+    const char *end = line + length;
+    const char *begin = equals + 1;
+    while (begin < end && (*begin == ' ' || *begin == '\t')) begin++;
+    while (end > begin && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r')) end--;
+    *value = begin;
+    *value_length = (size_t)(end - begin);
+    return true;
+}
+
+/* The value of a secret in a config text ("" if none). */
+static void raw_stored_secret(const char *config, const char *wanted_section, const char *wanted_key,
+                              char *out, size_t out_size)
+{
+    char section[64] = "", key[64];
+    out[0] = '\0';
+    for (const char *line = config; *line != '\0';) {
+        const char *newline = strchr(line, '\n');
+        size_t length = newline != NULL ? (size_t)(newline - line) : strlen(line);
+        if (line[0] == '[') {
+            const char *close = (const char *)memchr(line, ']', length);
+            if (close != NULL && (size_t)(close - line) < sizeof(section)) {
+                memcpy(section, line + 1, (size_t)(close - line) - 1);
+                section[close - line - 1] = '\0';
+            }
+        } else if (!strcmp(section, wanted_section)) {
+            const char *value;
+            size_t value_length;
+            if (raw_secret_line(section, line, length, &value, &value_length, key, sizeof(key)) &&
+                !strcmp(key, wanted_key) && value_length < out_size) {
+                memcpy(out, value, value_length);
+                out[value_length] = '\0';
+            }
+        }
+        line += length + (newline != NULL ? 1 : 0);
+    }
+}
+
+enum raw_secret_mode { RAW_MASK, RAW_RESTORE, RAW_SEAL };
+
+/* RAW_MASK: replace each saved secret value with the placeholder. RAW_RESTORE: replace each placeholder with the
+ * secret stored in stored_config. RAW_SEAL: encrypt each plaintext secret (see secret_store.h) for the file at
+ * beside; one that cannot be sealed stays as it is. The result is malloc'd, or NULL. */
+static char *raw_secrets_transform(const char *config, const char *stored_config, raw_secret_mode mode,
+                                   const char *beside = NULL)
+{
+    APC_StringBuffer out;
+    char section[64] = "", key[64], stored[512];
+    out.reset();
+    for (const char *line = config; *line != '\0';) {
+        const char *newline = strchr(line, '\n');
+        size_t length = newline != NULL ? (size_t)(newline - line) : strlen(line);
+        const char *value;
+        size_t value_length;
+        if (line[0] == '[') {
+            const char *close = (const char *)memchr(line, ']', length);
+            if (close != NULL && (size_t)(close - line) < sizeof(section)) {
+                memcpy(section, line + 1, (size_t)(close - line) - 1);
+                section[close - line - 1] = '\0';
+            }
+        }
+        const bool secret_line = line[0] != '[' &&
+                                 raw_secret_line(section, line, length, &value, &value_length, key, sizeof(key));
+        const bool placeholder = secret_line && value_length == strlen(RAW_SECRET_PLACEHOLDER) &&
+                                 !memcmp(value, RAW_SECRET_PLACEHOLDER, value_length);
+        std::string sealed;
+        if (secret_line && mode == RAW_SEAL && value_length > 0 && !placeholder) {
+            std::string text(value, value_length);
+            if (text.size() >= 2 && text.front() == '"' && text.back() == '"') text = text.substr(1, text.size() - 2);
+            if (!apcam::secret_is_sealed(text.c_str()))
+                (void)apcam::secret_seal(beside, (std::string(section) + "." + key).c_str(), text.data(), text.size(), &sealed);
+            apcam::secure_zero(&text[0], text.size());
+        }
+        const bool change = secret_line && (mode == RAW_MASK ? value_length > 0
+                                            : mode == RAW_RESTORE ? placeholder : !sealed.empty());
+        if (change) {
+            if (mode == RAW_RESTORE) raw_stored_secret(stored_config, section, key, stored, sizeof(stored));
+            out.append(key);
+            out.append(" = ");
+            out.append(mode == RAW_MASK ? RAW_SECRET_PLACEHOLDER : mode == RAW_RESTORE ? stored : sealed.c_str());
+            if (mode == RAW_RESTORE) apcam::secure_zero(stored, sizeof(stored));
+        } else {
+            char *copy = (char *)malloc(length + 1);
+            if (copy == NULL) return NULL;
+            memcpy(copy, line, length);
+            copy[length] = '\0';
+            out.append(copy);
+            free(copy);
+        }
+        if (newline != NULL) out.append("\n");
+        line += length + (newline != NULL ? 1 : 0);
+    }
+    return out.release();
+}
+
 static bool collect_replacement_parameter_updates(
     const APC_HTTPRequest *request, struct ini_update *updates, size_t capacity,
     size_t *update_count, char *error, size_t error_size)
@@ -2604,7 +2876,15 @@ static bool collect_replacement_parameter_updates(
         snprintf(error, error_size, "%s", T(S_E_NETWORK));
         return false;
     }
-    const char *enabled = "false", *host = "", *signing = "false", *passphrase = "";
+    /* A saved passphrase stays in force when the page leaves its box empty. */
+    char stored_passphrase[512];
+    size_t stored_length = 0;
+    char *stored_config = read_file(REPLACEMENT_CONFIG_PATH, MAX_CONFIG, &stored_length);
+    raw_stored_secret(stored_config != NULL ? stored_config : "", "support_proxy", "signing_passphrase",
+                      stored_passphrase, sizeof(stored_passphrase));
+    if (stored_config != NULL) apcam::secure_zero(stored_config, stored_length);
+    free(stored_config);
+    const char *enabled = "false", *host = "", *signing = "false", *passphrase = stored_passphrase;
     const char *video1_port = "0", *video2_port = "0", *video1_name = "", *video2_name = "";
     const char *video3_port = "0", *video3_name = "";
     for (size_t i = 0; i < count; i++) {
@@ -2868,7 +3148,7 @@ static bool change_admin_password(const APC_HTTPRequest *request,
     size_t confirmation_len = 0;
     char *password = form_value(request, "password", &password_len);
     char *confirmation = form_value(request, "confirmation", &confirmation_len);
-    char saved[130];
+    std::string saved;
     int lock_fd = -1;
     bool ok = false;
 
@@ -2889,17 +3169,18 @@ static bool change_admin_password(const APC_HTTPRequest *request,
         snprintf(error, error_size, "%s", T(S_E_PASSWORD_MISMATCH));
         goto done;
     }
-    memcpy(saved, password, password_len);
-    saved[password_len] = '\n';
+    if (!apcam::password_make(password, password_len, PASSWORD_HASH_ITERATIONS, false, &saved)) {
+        snprintf(error, error_size, "%s", strerror(errno));
+        goto done;
+    }
     lock_fd = lock_user_files(error, error_size);
     if (lock_fd < 0) goto done;
-    ok = save_atomic_file(PASSWORD_PATH, saved, password_len + 1, 0600,
+    ok = save_atomic_file(PASSWORD_PATH, saved.data(), saved.size(), 0600,
                           error, error_size);
 done:
     if (lock_fd >= 0) close(lock_fd);
-    if (password != NULL) memset(password, 0, password_len);
-    if (confirmation != NULL) memset(confirmation, 0, confirmation_len);
-    memset(saved, 0, sizeof(saved));
+    if (password != NULL) apcam::secure_zero(password, password_len);
+    if (confirmation != NULL) apcam::secure_zero(confirmation, confirmation_len);
     free(password);
     free(confirmation);
     return ok;
@@ -3309,6 +3590,19 @@ static bool save_config(const char *config_path, const char *backup_path,
     bool ok = false;
 
     if (!validate_ini(config, length, error, error_size)) return false;
+    /* Secrets are stored encrypted where the build has the secret store; without it, or if the key cannot be
+     * made, they stay as they were entered. */
+    std::string sealed_config;
+    if (APCAM_SECRET_STORE) {
+        char *sealed = raw_secrets_transform(config, NULL, RAW_SEAL, config_path);
+        if (sealed != NULL) {
+            sealed_config = sealed;
+            apcam::secure_zero(sealed, strlen(sealed));
+            free(sealed);
+            config = sealed_config.c_str();
+            length = sealed_config.size();
+        }
+    }
 #ifdef CAMERA_APP_ZT30_DEV
     ca_config before, candidate;
     ca_config_defaults(&before);
@@ -5094,8 +5388,23 @@ static void append_parameter_field(APC_StringBuffer *page, const char *config,
             page->appendf("\" type=number min=\"%.8g\" max=\"%.10g\" step=\"%.8g\" value=\"",
                        minimum, maximum, parameter->step);
         }
-        if (present) page->append_html(display_value);
-        page->append("\">");
+        if (parameter->kind == PARAM_PASSWORD) {
+            /* A saved secret is never sent back: the box stays empty and an empty box keeps it. */
+            page->append("\"");
+            if (value[0] != '\0') {
+                page->append(" placeholder=\"");
+                std::string plain;
+                const bool lost = apcam::secret_is_sealed(value) &&
+                    !apcam::secret_open(REPLACEMENT_CONFIG_PATH, (std::string(parameter->section) + "." + parameter->key).c_str(),
+                                        value, &plain);
+                page->append_html(T(lost ? S_SECRET_LOST : S_UPLOAD_CRED_REPLACE));
+                page->append("\"");
+            }
+            page->append(">");
+        } else {
+            if (present) page->append_html(display_value);
+            page->append("\">");
+        }
         if (!strcmp(parameter->form_name, "network_uart_device_override")) {
             /* Suggestions only: any valid device or udp:// address can be typed. */
             page->append("<datalist id=uart_device_override_choices>");
@@ -5873,6 +6182,11 @@ static char *render_raw_page(const char *message, bool message_is_error, size_t 
     (void)config_len;
     if (config == NULL) config = strdup("");
     if (config == NULL) return NULL;
+    char *masked = raw_secrets_transform(config, NULL, RAW_MASK);
+    apcam::secure_zero(config, strlen(config));
+    free(config);
+    if (masked == NULL) return NULL;
+    config = masked;
     page.reset();
     snprintf(title, sizeof(title), T(S_TITLE_RAW), PRODUCT_NAME);
     append_head(&page, title, page_style, NULL);
@@ -6296,7 +6610,7 @@ static void handle_login(int fd, const APC_HTTPRequest *request, const char *pee
              session, SESSION_LIFETIME_SECONDS);
     send_redirect_headers(fd, "/", headers);
 done:
-    if (password != NULL) memset(password, 0, password_len);
+    if (password != NULL) apcam::secure_zero(password, password_len);
     free(token);
     free(username);
     free(password);
@@ -8106,6 +8420,24 @@ static bool c13_sensor_request(int client, const APC_HTTPRequest &req)
 }
 #endif
 
+/* What a signed-in admin may still reach while the shipped password is in use: the Users page and its script, the
+ * password change, sign-out, the language choice and the icons. */
+static bool shipped_password_route(const APC_HTTPRequest *request)
+{
+    static const char *const get_routes[] = {"/users", "/users.js", "/language.js", "/favicon.ico", "/favicon.svg",
+                                             "/healthz"};
+    static const char *const post_routes[] = {"/users/password", "/logout", "/language"};
+    const bool get = strcmp(request->method, "GET") == 0;
+    if (get) {
+        for (const char *route : get_routes)
+            if (strcmp(request->path, route) == 0) return true;
+    } else {
+        for (const char *route : post_routes)
+            if (strcmp(request->path, route) == 0) return true;
+    }
+    return false;
+}
+
 static void handle_request(int fd, const char *peer)
 {
     APC_HTTPRequest request = {};
@@ -8114,6 +8446,8 @@ static void handle_request(int fd, const char *peer)
     char session_token[65];
     bool login_route;
     int auth;
+    bool shipped_password;
+    size_t header_len_unused;
 
     apply_configured_timezone();
 
@@ -8154,7 +8488,7 @@ static void handle_request(int fd, const char *peer)
         goto done;
     }
     select_language(&request);
-    auth = authenticate(&request, session_token);
+    auth = authenticate(&request, session_token, &shipped_password);
     if (auth < 0) {
         send_text_errorf(fd, 503, "Service Unavailable", S_PASSWORD_FILE_MISSING,
                          PASSWORD_PATH);
@@ -8187,6 +8521,12 @@ static void handle_request(int fd, const char *peer)
             send_text_error(fd, 401, "Unauthorized", body,
                             "WWW-Authenticate: Basic realm=\"" PRODUCT_NAME " camera\", charset=\"UTF-8\"\r\n");
         }
+        goto done;
+    }
+    if (shipped_password && !shipped_password_route(&request)) {
+        if (find_header_span(&request, "Authorization", &header_len_unused) == NULL && wants_html(&request) &&
+            strcmp(request.method, "GET") == 0) send_redirect(fd, "/users");
+        else send_text_error(fd, 403, "Forbidden", T(S_DEFAULT_PASSWORD_CHANGE), NULL);
         goto done;
     }
 #if APCAM_TARGET == APCAM_TARGET_C13
@@ -8265,7 +8605,7 @@ static void handle_request(int fd, const char *peer)
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/raw") == 0) {
         send_raw_page(fd, NULL, false);
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/users") == 0) {
-        send_users_page(fd, NULL, false);
+        send_users_page(fd, shipped_password ? T(S_DEFAULT_PASSWORD_CHANGE) : NULL, false);
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/live") == 0) {
         send_live_page(fd);
     } else if (!strcmp(request.method, "GET") && !strcmp(request.path, "/hevc-codec.wasm")) {
@@ -8626,6 +8966,17 @@ static void handle_request(int fd, const char *peer)
                 send_raw_page(fd, T(S_E_NO_CONFIG_DATA), true);
             } else {
                 normalize_newlines(config, &config_len);
+                size_t stored_len = 0;
+                char *stored = read_file(config_path(kind), MAX_CONFIG, &stored_len);
+                char *restored = raw_secrets_transform(config, stored != NULL ? stored : "", RAW_RESTORE);
+                if (stored != NULL) apcam::secure_zero(stored, stored_len);
+                free(stored);
+                if (restored != NULL) {
+                    apcam::secure_zero(config, config_len);
+                    free(config);
+                    config = restored;
+                    config_len = strlen(config);
+                }
                 if (!save_config(config_path(kind), config_backup_path(kind),
                                  config, config_len, error, sizeof(error))) {
                     log_message("config save failed for %s: %s", peer, error);
@@ -8721,9 +9072,50 @@ static int create_listener(unsigned port)
     return fd;
 }
 
+/* Encrypts the plaintext secrets already in a config file (and its backup, which holds the previous text), once, when a
+ * build with the secret store starts on a camera that was set up without it. */
+static void seal_file_secrets(const char *path)
+{
+    struct stat st;
+    char error[256];
+    size_t length = 0;
+    char *text = read_file(path, MAX_CONFIG, &length);
+
+    if (text == NULL) return;
+    char *sealed = stat(path, &st) == 0 ? raw_secrets_transform(text, NULL, RAW_SEAL, path) : NULL;
+    if (sealed != NULL && strcmp(sealed, text) != 0)
+        (void)save_atomic_file(path, sealed, strlen(sealed), st.st_mode & 0777, error, sizeof(error));
+    if (sealed != NULL) {
+        apcam::secure_zero(sealed, strlen(sealed));
+        free(sealed);
+    }
+    apcam::secure_zero(text, length);
+    free(text);
+}
+
 int main(int argc, char **argv)
 {
     static char webroot_path[PATH_MAX];
+    if (argc == 3 && strcmp(argv[1], "--time-password-hash") == 0) {
+        /* Times the given number of iterations, to choose PASSWORD_HASH_ITERATIONS for a camera. */
+        struct timespec begin, end;
+        uint8_t out[32];
+        const uint8_t salt[16] = {0};
+        const uint32_t iterations = (uint32_t)strtoul(argv[2], NULL, 10);
+        clock_gettime(CLOCK_MONOTONIC, &begin);
+        apcam::pbkdf2_sha256("benchmark", 9, salt, sizeof(salt), iterations, out);
+        clock_gettime(CLOCK_MONOTONIC, &end);
+        printf("%u iterations: %.1f ms (built for %lu)\n", iterations,
+               (double)(end.tv_sec - begin.tv_sec) * 1000.0 + (double)(end.tv_nsec - begin.tv_nsec) / 1e6,
+               (unsigned long)PASSWORD_HASH_ITERATIONS);
+        return 0;
+    }
+#ifdef __linux__
+    /* A crash must not leave the passwords it holds in a core file. */
+    struct rlimit no_core = {0, 0};
+    setrlimit(RLIMIT_CORE, &no_core);
+    prctl(PR_SET_DUMPABLE, 0);
+#endif
 #ifdef WEB_PORTABLE_SITL
     if (portable_paths_init() < 0) { fprintf(stderr, "Invalid portable SITL paths\n"); return 2; }
 #endif
@@ -8793,9 +9185,15 @@ int main(int argc, char **argv)
         }
     }
 #endif
-    if (!random_token(csrf_token) || !random_token(login_token)) {
+    if (!random_token(csrf_token) || !random_token(login_token) ||
+        !apcam::random_bytes(basic_cache_key, sizeof(basic_cache_key))) {
         perror("Cannot create CSRF token");
         return 1;
+    }
+    convert_password_file();
+    if (APCAM_SECRET_STORE) {
+        seal_file_secrets(REPLACEMENT_CONFIG_PATH);
+        seal_file_secrets(REPLACEMENT_CONFIG_BACKUP_PATH);
     }
 #ifdef WEB_PORTABLE_SITL
     if (!random_token(session_epoch)) {

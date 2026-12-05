@@ -200,11 +200,14 @@ with tempfile.TemporaryDirectory(prefix="zr10-web-") as directory:
         }
         status, page = save_parameters(edited)
         assert status == 400 and b"Invalid value for Timezone" in page
-        assert ParameterForm(page).values == edited
+        # Secrets are never sent back, even a rejected one, so those boxes come back empty.
+        secrets = {name: edited[name] for name in ("proxy_signing_passphrase", "proxy_publish_password")}
+        blank = {name: "" for name in secrets}
+        assert ParameterForm(page).values == edited | blank
         assert (app / "camera.ini").read_text() == saved_config
-        corrected = ParameterForm(page).values | {"timezone": "GMT-10"}
+        corrected = ParameterForm(page).values | secrets | {"timezone": "GMT-10"}
         status, page = save_parameters(corrected)
-        assert status == 200 and ParameterForm(page).values == corrected
+        assert status == 200 and ParameterForm(page).values == corrected | blank
         assert image_section((app / "camera.ini").read_text()) == image_section(config)
         missing = corrected.copy()
         del missing["mavlink_system_id"]
