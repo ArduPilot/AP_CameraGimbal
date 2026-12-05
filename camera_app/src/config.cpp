@@ -7,6 +7,8 @@
 #ifdef CAMERA_APP_ZT30_DEV
 #include "apcam/APC_ZT30_Config.h"
 #endif
+#include "apcam/secret_store.h"
+#include <string>
 
 #include <ctype.h>
 #include <arpa/inet.h>
@@ -193,7 +195,13 @@ const char *ca_photo_scope_name(enum ca_photo_scope scope)
     return scope == CA_PHOTO_SCOPE_ALL ? "all" : "thermal";
 }
 
-static int read_config(struct ca_config *config, FILE *file,
+/* The settings whose values may be stored encrypted (secret_store.h). */
+static bool config_secret_field(const char *section, const char *key)
+{
+    return !strcmp(section, "support_proxy") && (!strcmp(key, "signing_passphrase") || !strcmp(key, "publish_password"));
+}
+
+static int read_config(struct ca_config *config, FILE *file, const char *beside,
                        char *error, size_t error_size)
 {
     char line[CONFIG_LINE_MAX];
@@ -251,6 +259,16 @@ static int read_config(struct ca_config *config, FILE *file,
             value[value_length - 1U] = '\0';
             value = strcmp(section, "support_proxy") == 0 ? value + 1 : trim(value + 1);
         }
+        std::string opened;
+        if (apcam::secret_is_sealed(value) && config_secret_field(section, key)) {
+            if (!apcam::secret_open(beside, (std::string(section) + "." + key).c_str(), value, &opened)) {
+                snprintf(error, error_size, "line %u: cannot decrypt %s (secret.key missing or changed)",
+                         line_number, key);
+                errno = EINVAL;
+                goto fail;
+            }
+            value = &opened[0];
+        }
 
         for (size_t i = 0; i < APC_Config::count();
              i++) {
@@ -274,6 +292,7 @@ static int read_config(struct ca_config *config, FILE *file,
             seen[i] = true;
             break;
         }
+        if (!opened.empty()) apcam::secure_zero(&opened[0], opened.size());
         /* Unknown keys are retained by the web editor and ignored here. This
          * permits newer configurations to be used with an older binary. */
     }
@@ -346,7 +365,7 @@ int ca_config_load(struct ca_config *config, const char *path,
         errno = saved_errno;
         return -1;
     }
-    int result = read_config(config, file, error, error_size);
+    int result = read_config(config, file, path, error, error_size);
     int saved_errno = errno;
     fclose(file);
     errno = saved_errno;
@@ -363,7 +382,7 @@ int ca_config_parse(struct ca_config *config, const char *text, size_t length,
     }
     FILE *file = fmemopen((void *)text, length, "r");
     if (!file) return -1;
-    int result = read_config(config, file, error, error_size);
+    int result = read_config(config, file, NULL, error, error_size);
     int saved_errno = errno;
     fclose(file);
     errno = saved_errno;

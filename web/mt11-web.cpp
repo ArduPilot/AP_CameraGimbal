@@ -222,7 +222,7 @@ static char session_epoch[65];
 #endif
 
 #include "APC_StringBuffer.h"
-#include "../include/apcam/secret.h"
+#include "../include/apcam/secret_store.h"
 #include "APC_WebRoot.h"
 #if APCAM_TARGET == APCAM_TARGET_Z1_MINI
 #include "APC_RecoveryPage.h"
@@ -2783,9 +2783,13 @@ static void raw_stored_secret(const char *config, const char *wanted_section, co
     }
 }
 
-/* mask: replace each saved secret value with the placeholder. Otherwise replace each placeholder with the
- * secret stored in stored_config. The result is malloc'd, or NULL. */
-static char *raw_secrets_transform(const char *config, const char *stored_config, bool mask)
+enum raw_secret_mode { RAW_MASK, RAW_RESTORE, RAW_SEAL };
+
+/* RAW_MASK: replace each saved secret value with the placeholder. RAW_RESTORE: replace each placeholder with the
+ * secret stored in stored_config. RAW_SEAL: encrypt each plaintext secret (see secret_store.h) for the file at
+ * beside; one that cannot be sealed stays as it is. The result is malloc'd, or NULL. */
+static char *raw_secrets_transform(const char *config, const char *stored_config, raw_secret_mode mode,
+                                   const char *beside = NULL)
 {
     APC_StringBuffer out;
     char section[64] = "", key[64], stored[512];
@@ -2802,16 +2806,26 @@ static char *raw_secrets_transform(const char *config, const char *stored_config
                 section[close - line - 1] = '\0';
             }
         }
-        bool change = line[0] != '[' && raw_secret_line(section, line, length, &value, &value_length, key, sizeof(key)) &&
-                      (mask ? value_length > 0
-                            : value_length == strlen(RAW_SECRET_PLACEHOLDER) &&
-                              !memcmp(value, RAW_SECRET_PLACEHOLDER, value_length));
+        const bool secret_line = line[0] != '[' &&
+                                 raw_secret_line(section, line, length, &value, &value_length, key, sizeof(key));
+        const bool placeholder = secret_line && value_length == strlen(RAW_SECRET_PLACEHOLDER) &&
+                                 !memcmp(value, RAW_SECRET_PLACEHOLDER, value_length);
+        std::string sealed;
+        if (secret_line && mode == RAW_SEAL && value_length > 0 && !placeholder) {
+            std::string text(value, value_length);
+            if (text.size() >= 2 && text.front() == '"' && text.back() == '"') text = text.substr(1, text.size() - 2);
+            if (!apcam::secret_is_sealed(text.c_str()))
+                (void)apcam::secret_seal(beside, (std::string(section) + "." + key).c_str(), text.data(), text.size(), &sealed);
+            apcam::secure_zero(&text[0], text.size());
+        }
+        const bool change = secret_line && (mode == RAW_MASK ? value_length > 0
+                                            : mode == RAW_RESTORE ? placeholder : !sealed.empty());
         if (change) {
-            if (!mask) raw_stored_secret(stored_config, section, key, stored, sizeof(stored));
+            if (mode == RAW_RESTORE) raw_stored_secret(stored_config, section, key, stored, sizeof(stored));
             out.append(key);
             out.append(" = ");
-            out.append(mask ? RAW_SECRET_PLACEHOLDER : stored);
-            if (!mask) apcam::secure_zero(stored, sizeof(stored));
+            out.append(mode == RAW_MASK ? RAW_SECRET_PLACEHOLDER : mode == RAW_RESTORE ? stored : sealed.c_str());
+            if (mode == RAW_RESTORE) apcam::secure_zero(stored, sizeof(stored));
         } else {
             char *copy = (char *)malloc(length + 1);
             if (copy == NULL) return NULL;
@@ -3568,6 +3582,19 @@ static bool save_config(const char *config_path, const char *backup_path,
     bool ok = false;
 
     if (!validate_ini(config, length, error, error_size)) return false;
+    /* Secrets are stored encrypted where the build has the secret store; without it, or if the key cannot be
+     * made, they stay as they were entered. */
+    std::string sealed_config;
+    if (APCAM_SECRET_STORE) {
+        char *sealed = raw_secrets_transform(config, NULL, RAW_SEAL, config_path);
+        if (sealed != NULL) {
+            sealed_config = sealed;
+            apcam::secure_zero(sealed, strlen(sealed));
+            free(sealed);
+            config = sealed_config.c_str();
+            length = sealed_config.size();
+        }
+    }
 #ifdef CAMERA_APP_ZT30_DEV
     ca_config before, candidate;
     ca_config_defaults(&before);
@@ -6143,7 +6170,7 @@ static char *render_raw_page(const char *message, bool message_is_error, size_t 
     (void)config_len;
     if (config == NULL) config = strdup("");
     if (config == NULL) return NULL;
-    char *masked = raw_secrets_transform(config, NULL, true);
+    char *masked = raw_secrets_transform(config, NULL, RAW_MASK);
     apcam::secure_zero(config, strlen(config));
     free(config);
     if (masked == NULL) return NULL;
@@ -8929,7 +8956,7 @@ static void handle_request(int fd, const char *peer)
                 normalize_newlines(config, &config_len);
                 size_t stored_len = 0;
                 char *stored = read_file(config_path(kind), MAX_CONFIG, &stored_len);
-                char *restored = raw_secrets_transform(config, stored != NULL ? stored : "", false);
+                char *restored = raw_secrets_transform(config, stored != NULL ? stored : "", RAW_RESTORE);
                 if (stored != NULL) apcam::secure_zero(stored, stored_len);
                 free(stored);
                 if (restored != NULL) {
@@ -9033,6 +9060,27 @@ static int create_listener(unsigned port)
     return fd;
 }
 
+/* Encrypts the plaintext secrets already in a config file (and its backup, which holds the previous text), once, when a
+ * build with the secret store starts on a camera that was set up without it. */
+static void seal_file_secrets(const char *path)
+{
+    struct stat st;
+    char error[256];
+    size_t length = 0;
+    char *text = read_file(path, MAX_CONFIG, &length);
+
+    if (text == NULL) return;
+    char *sealed = stat(path, &st) == 0 ? raw_secrets_transform(text, NULL, RAW_SEAL, path) : NULL;
+    if (sealed != NULL && strcmp(sealed, text) != 0)
+        (void)save_atomic_file(path, sealed, strlen(sealed), st.st_mode & 0777, error, sizeof(error));
+    if (sealed != NULL) {
+        apcam::secure_zero(sealed, strlen(sealed));
+        free(sealed);
+    }
+    apcam::secure_zero(text, length);
+    free(text);
+}
+
 int main(int argc, char **argv)
 {
     static char webroot_path[PATH_MAX];
@@ -9131,6 +9179,10 @@ int main(int argc, char **argv)
         return 1;
     }
     convert_password_file();
+    if (APCAM_SECRET_STORE) {
+        seal_file_secrets(REPLACEMENT_CONFIG_PATH);
+        seal_file_secrets(REPLACEMENT_CONFIG_BACKUP_PATH);
+    }
 #ifdef WEB_PORTABLE_SITL
     if (!random_token(session_epoch)) {
         perror("Cannot create session epoch");

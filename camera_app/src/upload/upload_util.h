@@ -9,7 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include "apcam/secret.h"
+#include <string>
+#include "apcam/secret_store.h"
 
 using apcam::secure_zero;
 
@@ -136,6 +137,17 @@ static inline bool config_value(const char *path, const char *section, const cha
             p++;
             while (*p == ' ') p++;
             size_t length = strcspn(p, "\r\n");
+            if (strncmp(p, APCAM_SEALED_PREFIX, sizeof(APCAM_SEALED_PREFIX) - 1) == 0) {
+                /* encrypted at rest: the sealed text is longer than the value, so it is opened before the size check */
+                std::string plain, sealed(p, length), context = std::string("rclone.") + section + "." + key;
+                if (apcam::secret_open(path, context.c_str(), sealed.c_str(), &plain) && plain.size() < size) {
+                    memcpy(out, plain.data(), plain.size());
+                    out[plain.size()] = '\0';
+                    found = true;
+                }
+                if (!plain.empty()) secure_zero(&plain[0], plain.size());
+                break;
+            }
             if (length >= size) break; /* too long for the caller: not found, rather than cut short */
             memcpy(out, p, length);
             out[length] = '\0';

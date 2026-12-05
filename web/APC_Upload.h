@@ -432,11 +432,18 @@ static bool upload_credentials_update(const APC_HTTPRequest *request, bool *remo
                !upload_credential_valid(token, token_length, true)) {
         snprintf(error, error_size, "%s", T(S_UPLOAD_CRED_INVALID));
     } else {
-        char section[4096 + 512];
-        snprintf(section, sizeof(section), "[%s]\ntype = %s\nclient_id = %s\n"
-                 "client_secret = %s\ntoken = %s\n\n", service->section, service->type, id, secret, token);
-        ok = upload_replace_section(upload_rclone_config_path(), service->section, section, error, error_size);
-        apcam::secure_zero(section, sizeof(section));
+        /* The secret and the token are stored encrypted where the build has the secret store. */
+        const char *path = upload_rclone_config_path();
+        const std::string context = std::string("rclone.") + service->section + ".";
+        std::string secret_text(secret, secret_length), token_text(token, token_length), sealed;
+        if (apcam::secret_seal(path, (context + "client_secret").c_str(), secret, secret_length, &sealed)) secret_text = sealed;
+        if (apcam::secret_seal(path, (context + "token").c_str(), token, token_length, &sealed)) token_text = sealed;
+        std::string section = std::string("[") + service->section + "]\ntype = " + service->type + "\nclient_id = " + id +
+                              "\nclient_secret = " + secret_text + "\ntoken = " + token_text + "\n\n";
+        ok = upload_replace_section(path, service->section, section.c_str(), error, error_size);
+        apcam::secure_zero(&section[0], section.size());
+        apcam::secure_zero(&secret_text[0], secret_text.size());
+        apcam::secure_zero(&token_text[0], token_text.size());
     }
     if (secret != NULL) apcam::secure_zero(secret, secret_length);
     if (token != NULL) apcam::secure_zero(token, token_length);

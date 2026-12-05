@@ -891,7 +891,12 @@ try:
     status, proxy_body, _ = form("/parameters", "initial-password", csrf, valid_proxy)
     assert status == 200 and b"Parameters saved" in proxy_body
     proxy_config = (root / "app" / "camera.ini").read_text()
-    assert 'signing_passphrase = " a signing phrase "' in proxy_config
+    # The secrets are stored encrypted (enc:v1:...), with their key in secret.key beside the config.
+    assert re.search(r"^signing_passphrase = enc:v1:[A-Za-z0-9+/=]+$", proxy_config, re.M)
+    assert re.search(r"^publish_password = enc:v1:[A-Za-z0-9+/=]+$", proxy_config, re.M)
+    assert "a signing phrase" not in proxy_config and "publish&?=secret" not in proxy_config
+    assert (root / "app" / "secret.key").stat().st_mode & 0o777 == 0o600
+    assert (root / "app" / "secret.key").stat().st_size == 32
     assert 'video1_name = Front Camera' in proxy_config
 
     def input_value(page, name):
@@ -934,9 +939,11 @@ try:
     assert (root / "app" / "camera.ini").read_text() == proxy_config.replace("Front Camera", "Rear Camera")
     status, _, _ = form("/config", "initial-password", csrf,
                         {"config": raw_text.replace("signing_passphrase = <saved>", "signing_passphrase = \"new phrase\"")})
-    assert 'signing_passphrase = "new phrase"' in (root / "app" / "camera.ini").read_text()
-    assert "publish_password = publish&?=secret" in (root / "app" / "camera.ini").read_text() or \
-        'publish_password = "publish&?=secret"' in (root / "app" / "camera.ini").read_text()
+    replaced = (root / "app" / "camera.ini").read_text()
+    sealed_line = lambda text, name: re.search(rf"^{name} = (enc:v1:\S+)$", text, re.M).group(1)
+    assert "new phrase" not in replaced
+    assert sealed_line(replaced, "signing_passphrase") != sealed_line(proxy_config, "signing_passphrase")
+    assert sealed_line(replaced, "publish_password") == sealed_line(proxy_config, "publish_password")
     (root / "app" / "camera.ini").write_text(proxy_config)
     assert b'Secondary IPv4 address/prefix' in loaded_proxy
     assert b'placeholder="192.168.2.97/24"' not in loaded_proxy
