@@ -913,6 +913,16 @@ try:
     assert status == 200 and headers["Content-Type"].startswith("application/javascript")
     subprocess.run(["node", "--check"], input=validation_script, check=True)
     check_parameters_browser(loaded_proxy, validation_script)
+    # A lost key must not break the page: the secret fields say it has to be entered again.
+    key_file = root / "app" / "secret.key"
+    key_backup = key_file.read_bytes()
+    key_file.unlink()
+    _, lost_page, _ = request("GET", "/parameters", "initial-password")
+    assert b"Cannot be decrypted" in lost_page
+    key_file.write_bytes(key_backup)
+    key_file.chmod(0o600)
+    _, kept_page, _ = request("GET", "/parameters", "initial-password")
+    assert b"Cannot be decrypted" not in kept_page
     browser_proxy = dict(valid_proxy)
     # A saved secret is never sent back: the box is empty with a placeholder, and an empty box keeps it.
     for name in ("proxy_signing_passphrase", "proxy_publish_password"):

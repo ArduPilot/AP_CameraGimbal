@@ -5385,7 +5385,11 @@ static void append_parameter_field(APC_StringBuffer *page, const char *config,
             page->append("\"");
             if (value[0] != '\0') {
                 page->append(" placeholder=\"");
-                page->append_html(T(S_UPLOAD_CRED_REPLACE));
+                std::string plain;
+                const bool lost = apcam::secret_is_sealed(value) &&
+                    !apcam::secret_open(REPLACEMENT_CONFIG_PATH, (std::string(parameter->section) + "." + parameter->key).c_str(),
+                                        value, &plain);
+                page->append_html(T(lost ? S_SECRET_LOST : S_UPLOAD_CRED_REPLACE));
                 page->append("\"");
             }
             page->append(">");

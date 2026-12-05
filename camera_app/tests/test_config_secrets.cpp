@@ -42,15 +42,16 @@ int main()
     CHECK(ca_config_load(&config, path.c_str(), error, sizeof(error)) == 0);
     CHECK(!strcmp(config.support.signing_passphrase, " pass phrase ") && !strcmp(config.support.publish_password, "plain"));
 
-    /* a sealed value for the other setting, a damaged one, or a missing key is refused with a clear error */
+    /* a sealed value for the other setting, a damaged one, or a missing key loads as empty (the service still starts) */
     write_file(path, head + "signing_passphrase = " + publish + "\n");
     ca_config_defaults(&config);
-    CHECK(ca_config_load(&config, path.c_str(), error, sizeof(error)) < 0 && strstr(error, "cannot decrypt signing_passphrase"));
+    CHECK(ca_config_load(&config, path.c_str(), error, sizeof(error)) == 0 && config.support.signing_passphrase[0] == '\0');
     write_file(path, head + "signing_passphrase = " + passphrase + "\n");
     CHECK(unlink((std::string(root) + "/secret.key").c_str()) == 0);
     ca_config_defaults(&config);
-    CHECK(ca_config_load(&config, path.c_str(), error, sizeof(error)) < 0 && strstr(error, "cannot decrypt"));
+    CHECK(ca_config_load(&config, path.c_str(), error, sizeof(error)) == 0 && config.support.signing_passphrase[0] == '\0');
     CHECK(access((std::string(root) + "/secret.key").c_str(), F_OK) != 0); /* loading never makes a key */
+    CHECK(!config.support.enabled); /* SupportProxy is off, not the service */
 
     /* rclone.conf: the cloud client secret and token (a 4 KB token is longer still once sealed) are opened by
      * config_value, which is what the uploaders use; a plaintext line still reads */

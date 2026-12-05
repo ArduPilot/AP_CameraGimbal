@@ -784,6 +784,7 @@ enum string_id {
     S_UPLOAD_CRED_REMOVE,
     S_UPLOAD_CRED_SAVED,
     S_UPLOAD_CRED_REPLACE,
+    S_SECRET_LOST,
     S_UPLOAD_CRED_REMOVED,
     S_UPLOAD_NOW,
     S_UPLOAD_NOW_SENT,
@@ -1635,6 +1636,7 @@ static constexpr Translations translations = [] {
     result[S_UPLOAD_CRED_SAVE] = {"Save credentials", "保存凭据", "認証情報を保存"};
     result[S_UPLOAD_CRED_REMOVE] = {"Remove credentials", "删除凭据", "認証情報を削除"};
     result[S_UPLOAD_CRED_SAVED] = {"Credentials saved. Now enter a folder name below.", "凭据已保存。请在下方输入文件夹名称。", "認証情報を保存しました。下にフォルダー名を入力してください。"};
+    result[S_SECRET_LOST] = {"Cannot be decrypted (secret.key is missing or changed); enter it again", "无法解密（secret.key 缺失或已更改）；请重新输入", "復号できません（secret.key がないか変更されています）。もう一度入力してください"};
     result[S_UPLOAD_CRED_REPLACE] = {"Saved; enter a new one to replace it", "已保存；输入新的内容可替换", "保存済み。置き換えるには新しく入力してください"};
     result[S_UPLOAD_DBX_HEADING] = {"Dropbox credentials", "Dropbox 凭据", "Dropbox の認証情報"};
     result[S_UPLOAD_DBX_HELP] = {"You create your own Dropbox app (Scoped access, App folder, with the files.metadata.read and files.content.write permissions), then run rclone authorize \"dropbox\" \"APP_KEY\" \"APP_SECRET\" on a computer with a browser and paste the token it prints here. The secret and token are stored on this device in a file only the camera software can read, and are never shown again.", "您需要自行创建 Dropbox 应用（Scoped access、App folder，并授予 files.metadata.read 和 files.content.write 权限），然后在有浏览器的电脑上运行 rclone authorize \"dropbox\" \"APP_KEY\" \"APP_SECRET\"，并将其输出的令牌粘贴到此处。密钥和令牌保存在本设备上仅相机软件可读的文件中，且不会再次显示。", "Dropbox アプリを自分で作成します（Scoped access、App folder、files.metadata.read・files.content.write の権限）。その後、ブラウザーのあるコンピューターで rclone authorize \"dropbox\" \"APP_KEY\" \"APP_SECRET\" を実行し、表示されたトークンをここに貼り付けます。シークレットとトークンは、カメラのソフトウェアだけが読めるファイルにこのデバイス上で保存され、再表示されません。"};

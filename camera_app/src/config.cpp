@@ -209,6 +209,7 @@ static int read_config(struct ca_config *config, FILE *file, const char *beside,
     unsigned line_number = 0U;
     bool seen[APC_Config::count()] = {false};
     struct ca_config parsed;
+    bool lost_secret = false;
 
     parsed = *config;
 
@@ -262,10 +263,12 @@ static int read_config(struct ca_config *config, FILE *file, const char *beside,
         std::string opened;
         if (apcam::secret_is_sealed(value) && config_secret_field(section, key)) {
             if (!apcam::secret_open(beside, (std::string(section) + "." + key).c_str(), value, &opened)) {
-                snprintf(error, error_size, "line %u: cannot decrypt %s (secret.key missing or changed)",
-                         line_number, key);
-                errno = EINVAL;
-                goto fail;
+                /* Never stop the gimbal for a lost key: the secret is read as empty, so only the feature that needs
+                 * it is off until the user enters it again. */
+                fprintf(stderr, "config line %u: cannot decrypt %s (secret.key missing or changed); "
+                        "treated as empty, enter it again to restore\n", line_number, key);
+                lost_secret = true;
+                opened.clear();
             }
             value = &opened[0];
         }
@@ -299,6 +302,10 @@ static int read_config(struct ca_config *config, FILE *file, const char *beside,
     if (ferror(file)) {
         snprintf(error, error_size, "read failed: %s", strerror(errno));
         goto fail;
+    }
+    if (lost_secret && parsed.support.enabled && !APC_Config::support_valid(&parsed.support)) {
+        fprintf(stderr, "SupportProxy disabled: its passphrase could not be decrypted\n");
+        parsed.support.enabled = false;
     }
     if (!APC_Config::support_valid(&parsed.support)) {
         snprintf(error, error_size, "SupportProxy needs a host, distinct enabled video ports, stream names and a passphrase when signing is enabled");
