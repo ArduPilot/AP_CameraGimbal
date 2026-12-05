@@ -513,7 +513,8 @@ _sitl-test-c11: _sitl-c11
 	$(MAKE) -C web c11-capture-test
 	$(MAKE) -C camera_app manual-control-test
 
-# C11 releases use the 0.3.6 vendor images.
+# C11 releases are built against SkyDroid's stock 0.3.8 images (0.3.6 ones also work),
+# fetched and checked by tools/fetch_c11_vendor.py unless C11_ROOTFS/C11_APPFS point elsewhere.
 C11_CROSS_COMPILE ?= $(A8_CROSS_COMPILE)
 C11_LIBDIR ?= $(CURDIR)/build/c11/rootfs/usr/lib
 C11_ROOTFS ?= build/c11/vendor/rootfs.squash.bin.raw
@@ -522,11 +523,15 @@ C11_VERSION ?= $(if $(MT11_VERSION),$(MT11_VERSION),dev)_$(MT11_GIT_HASH)
 C11_PACKAGE_OUT ?= build/c11/$(C11_VERSION)/update.zip
 .PHONY: c11 c11-package
 c11: c11-package
-c11-package: _generated $(C11_LIBDIR)/libc.so.6 build/c11/c11-unpack $(C11_LIBDIR)/libhdal.so $(C11_LIBDIR)/libvendor_isp.so
+c11-package: _generated $(C11_APPFS) $(C11_LIBDIR)/libc.so.6 build/c11/c11-unpack $(C11_LIBDIR)/libhdal.so $(C11_LIBDIR)/libvendor_isp.so
 	$(MAKE) -C camera_app CAMERA_BACKEND=c11 CROSS_COMPILE="$(C11_CROSS_COMPILE)" C11_LIBDIR="$(C11_LIBDIR)" all
 	$(C11_CROSS_COMPILE)strip -o build/c11/camera-app camera_app/build/c11/camera-app
 	$(MAKE) -C web CAMERA_BACKEND=c11 C11_CROSS_COMPILE=$(C11_CROSS_COMPILE) c11-web
 	python3 tools/build_c11_package.py '$(C11_VERSION)' --camera-app build/c11/camera-app --appfs '$(C11_APPFS)' --output '$(C11_PACKAGE_OUT)'
+
+build/c11/vendor/appfs.jffs2.nor.bin.raw build/c11/vendor/rootfs.squash.bin.raw:
+	python3 tools/fetch_c11_vendor.py build/c11/vendor
+	@test -s $@
 
 $(C11_LIBDIR)/libc.so.6: $(C11_ROOTFS)
 	mkdir -p $(@D)
