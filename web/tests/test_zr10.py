@@ -66,6 +66,7 @@ with tempfile.TemporaryDirectory(prefix="zr10-web-") as directory:
     (app / "camera.ini").write_text(config)
     paths = {
         "APP_DIR": app, "MEDIA_ROOT": root / "mnt",
+        "FILE_BROWSER_ROOT": f"{root}/mnt/DCIM:{root}/mnt/logs",
         "PASSWORD_PATH": app / "web.pass",
         "REPLACEMENT_CONFIG_PATH": app / "camera.ini",
         "REPLACEMENT_CONFIG_BACKUP_PATH": app / "camera.ini.bak",
@@ -215,6 +216,30 @@ with tempfile.TemporaryDirectory(prefix="zr10-web-") as directory:
         assert status == 200 and photo.name.encode() in page
         assert b"id=thermal-min" not in page and b"id=lidar" not in page
         assert request("/file?path=" + quote(str(photo))) == (200, photo.read_bytes())
+        # The settings are on the same SD card as the media: the Files page shows only DCIM and the flight logs, and
+        # neither lists, downloads nor deletes anything else on the card.
+        settings = root / "mnt/AP_CameraGimbal/zr10/config"
+        settings.mkdir(parents=True)
+        (settings / "web.pass").write_text("SD-SECRET\n")
+        (root / "mnt/logs").mkdir()
+        (root / "mnt/logs/flight.bin").write_bytes(b"log")
+        for path in (root / "mnt", root / "mnt/AP_CameraGimbal", settings, settings / "web.pass"):
+            for route in ("/files?path=", "/file?path=", "/view?path=", "/delete-confirm?path="):
+                status, body = request(route + quote(str(path)))
+                assert status != 200 and b"SD-SECRET" not in body, (route, str(path), status)
+        assert request("/file?path=" + quote(str(root / "mnt/logs/flight.bin"))) == (200, b"log")
+        status, page = request("/files")
+        assert status == 200 and b"DCIM" in page and b"AP_CameraGimbal" not in page
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        for path in (settings / "web.pass", settings, root / "mnt/AP_CameraGimbal", root / "mnt/DCIM"):
+            status, _ = request("/delete", "POST", extra_headers=form,
+                                body=urlencode({"csrf": csrf, "path": str(path), "confirm": "yes"}))
+            assert status == 403 and (settings / "web.pass").exists() and photo.exists(), (str(path), status)
+        spare = photos / "delete-me.jpg"
+        spare.write_bytes(b"x")
+        status, _ = request("/delete", "POST", extra_headers=form,
+                            body=urlencode({"csrf": csrf, "path": str(spare), "confirm": "yes"}))
+        assert status == 200 and not spare.exists()
         assert request("/upgrade", method="POST", body=b"invalid")[0] == 403
         headers = {"X-CSRF-Token": csrf, "X-Firmware-Name": "ZR10_FW_test.bin"}
         fixture = os.environ.get("ZR10_TEST_FIRMWARE")
