@@ -246,7 +246,7 @@ try:
     start(csrf)
     for name in (rclone_config, state_file):
         status, body = request("GET", "/file?download=1&path=" + urllib.parse.quote(str(name)))
-        assert status == 403 and "verifier" not in body and "token" not in body, (name, status, body[:200])
+        assert status in (403, 404) and "verifier" not in body and "token" not in body, (name, status, body[:200])
     assert post("/upload-dropbox-cancel", csrf, attempt=attempt) == {"state": "none"}
 
     # Dropbox refuses the firmware's app: its reason is shown, and the saved sign-in is untouched.

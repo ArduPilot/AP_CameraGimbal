@@ -26,6 +26,12 @@ endif
 ifeq ($(shell uname -s),Darwin)
 override WEB_CXXFLAGS += -include $(abspath ../include/apcam/posix_compat.h) -Wno-deprecated-declarations
 endif
+
+# The Files page shows only the media area. A developer can widen it: FILE_BROWSER_ROOT=/mnt:/app (directories
+# separated by ":"; / is everything). See mt11-web.cpp. make does not notice that it changed: touch mt11-web.cpp.
+ifneq ($(FILE_BROWSER_ROOT),)
+override WEB_CXXFLAGS += -DFILE_BROWSER_ROOT='"$(FILE_BROWSER_ROOT)"'
+endif
 LDFLAGS ?= -static
 TEST_ROOT := $(CURDIR)/tests/runtime
 HOST_TEST := tests/mt11-web-host
@@ -216,6 +222,7 @@ test: zt30-parameters-test tests/test_zt30_process $(HOST_TEST) $(A8_HOST_CHECK)
 	python3 tests/test_rpi_parameters.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	python3 tests/test_google_sign_in.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	python3 tests/test_dropbox_sign_in.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
+	python3 tests/test_file_browser_root.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	node tests/test_video_uri.js webroot/parameters.js
 	node tests/test_upload_service_ui.js webroot/parameters.js
 	node tests/test_recording.js webroot/recording.js
@@ -335,6 +342,7 @@ rpi-web-test: $(RPI_HOST_CHECK)
 	python3 tests/test_rpi_parameters.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	python3 tests/test_google_sign_in.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	python3 tests/test_dropbox_sign_in.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
+	python3 tests/test_file_browser_root.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	node tests/test_video_uri.js webroot/parameters.js
 	node tests/test_upload_service_ui.js webroot/parameters.js
 
