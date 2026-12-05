@@ -513,37 +513,43 @@ _sitl-test-c11: _sitl-c11
 	$(MAKE) -C web c11-capture-test
 	$(MAKE) -C camera_app manual-control-test
 
-# C11 releases are built against SkyDroid's stock 0.3.8 images (0.3.6 ones also work),
-# fetched and checked by tools/fetch_c11_vendor.py unless C11_ROOTFS/C11_APPFS point elsewhere.
-C11_CROSS_COMPILE ?= $(A8_CROSS_COMPILE)
-C11_LIBDIR ?= $(CURDIR)/build/c11/rootfs/usr/lib
-C11_ROOTFS ?= build/c11/vendor/rootfs.squash.bin.raw
+# C11: built with a glibc 2.35 toolchain (the camera's glibc), against link-time stand-ins for the vendor
+# libhdal and libvendor_isp (the camera supplies the real ones). Only the stock appfs image is needed, for the
+# flash image in update.zip: tools/fetch_c11_vendor.py downloads and checks SkyDroid's 0.3.8 update unless
+# C11_APPFS points at a copy (the 0.3.6 appfs also works).
+C11_CROSS_COMPILE ?= arm-linux-
+C11_LIBDIR := $(CURDIR)/build/c11/stubs
 C11_APPFS ?= build/c11/vendor/appfs.jffs2.nor.bin.raw
 C11_VERSION ?= $(if $(MT11_VERSION),$(MT11_VERSION),dev)_$(MT11_GIT_HASH)
 C11_PACKAGE_OUT ?= build/c11/$(C11_VERSION)/update.zip
 .PHONY: c11 c11-package
 c11: c11-package
-c11-package: _generated $(C11_APPFS) $(C11_LIBDIR)/libc.so.6 build/c11/c11-unpack $(C11_LIBDIR)/libhdal.so $(C11_LIBDIR)/libvendor_isp.so
+c11-package: _generated $(C11_APPFS) build/c11/c11-unpack $(C11_LIBDIR)/libhdal.so $(C11_LIBDIR)/libvendor_isp.so
+	@'$(C11_CROSS_COMPILE)gcc' -dumpmachine >/dev/null 2>&1 || { \
+		echo '$(C11_CROSS_COMPILE)gcc not found: run python3 tools/install_build_environment.py --targets c11' >&2; exit 1; }
 	$(MAKE) -C camera_app CAMERA_BACKEND=c11 CROSS_COMPILE="$(C11_CROSS_COMPILE)" C11_LIBDIR="$(C11_LIBDIR)" all
 	$(C11_CROSS_COMPILE)strip -o build/c11/camera-app camera_app/build/c11/camera-app
 	$(MAKE) -C web CAMERA_BACKEND=c11 C11_CROSS_COMPILE=$(C11_CROSS_COMPILE) c11-web
 	python3 tools/build_c11_package.py '$(C11_VERSION)' --camera-app build/c11/camera-app --appfs '$(C11_APPFS)' --output '$(C11_PACKAGE_OUT)'
 
-build/c11/vendor/appfs.jffs2.nor.bin.raw build/c11/vendor/rootfs.squash.bin.raw:
+build/c11/vendor/appfs.jffs2.nor.bin.raw:
 	python3 tools/fetch_c11_vendor.py build/c11/vendor
 	@test -s $@
 
-$(C11_LIBDIR)/libc.so.6: $(C11_ROOTFS)
+# Empty functions with the names the camera app imports from each vendor library. They only satisfy the linker.
+$(C11_LIBDIR)/libhdal.so: tools/c11_vendor_symbols.txt
 	mkdir -p $(@D)
-	unsquashfs -cat "$<" lib/$(@F) > "$@.tmp" && test -s "$@.tmp" && mv "$@.tmp" "$@"
+	grep '^hd_' $< | sed 's/.*/int & (void) { return 0; }/' > $(@:.so=.c)
+	$(C11_CROSS_COMPILE)gcc -shared -fPIC -Wl,-soname,$(@F) -o $@ $(@:.so=.c)
 
-$(C11_LIBDIR)/libhdal.so $(C11_LIBDIR)/libvendor_isp.so: $(C11_ROOTFS)
+$(C11_LIBDIR)/libvendor_isp.so: tools/c11_vendor_symbols.txt
 	mkdir -p $(@D)
-	unsquashfs -cat "$<" usr/lib/$(@F) > "$@.tmp" && test -s "$@.tmp" && mv "$@.tmp" "$@"
+	grep '^vendor_' $< | sed 's/.*/int & (void) { return 0; }/' > $(@:.so=.c)
+	$(C11_CROSS_COMPILE)gcc -shared -fPIC -Wl,-soname,$(@F) -o $@ $(@:.so=.c)
 
 build/c11/c11-unpack: tools/c11_unpack.cpp include/apcam/c11_bundle.h
 	mkdir -p $(@D)
-	$(C11_CROSS_COMPILE)g++ -std=c++11 -Os -Wall -Wextra -Werror -static-libstdc++ -static-libgcc -ffunction-sections -fdata-sections -Wl,--gc-sections -s $< -o $@
+	$(C11_CROSS_COMPILE)g++ -std=c++11 -fno-stack-protector -Os -Wall -Wextra -Werror -static-libstdc++ -static-libgcc -ffunction-sections -fdata-sections -Wl,--gc-sections -s $< -o $@
 
 c13:
 	$(MAKE) -f tools/dev.mk c13-sensor-web c13-web c13-camera-app c13-ssh build/c13/c13-overlay

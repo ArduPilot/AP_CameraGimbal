@@ -109,7 +109,10 @@ TARGET_LINK_FLAGS := -Wl,--wrap=fcntl,--wrap=exp,--wrap=pow
 endif
 ifeq ($(CAMERA_BACKEND),c11)
 CFLAGS += -D_FILE_OFFSET_BITS=64 -DCAMERA_APP_USE_POLL -Wno-address-of-packed-member
-C11_LIBDIR ?= $(abspath ../build/c11/rootfs/usr/lib)
+# The camera's glibc 2.35 has no global __stack_chk_guard, which this toolchain's stack protector wants.
+CC += -fno-stack-protector
+CXX += -fno-stack-protector
+C11_LIBDIR ?= $(abspath ../build/c11/stubs)
 TARGET_LINK_FLAGS := -L$(C11_LIBDIR) -Wl,--allow-shlib-undefined -lhdal -lvendor_isp
 endif
 ifeq ($(CAMERA_BACKEND),c13)
@@ -375,7 +378,7 @@ $(TARGET): Makefile $(OBJECTS) $(if $(UPLOAD_ANY),$(UPLOAD_MBEDTLS)/stamp)
 	mkdir -p $(dir $@)
 	$(call progress,Linking $@)
 	$(CXX) $(APP_CXXFLAGS) $(LDFLAGS) -o $@ $(OBJECTS) -Wl,--gc-sections \
-		-Wl,--no-as-needed $(if $(filter c11,$(CAMERA_BACKEND)),$(C11_LIBDIR)/libc.so.6 -lm,-lpthread -lm -ldl) $(TARGET_LINK_FLAGS) $(if $(filter a8 zr10 z1mini c11,$(CAMERA_BACKEND)),-static-libstdc++ -static-libgcc) \
+		-Wl,--no-as-needed -lpthread -lm -ldl $(TARGET_LINK_FLAGS) $(if $(filter a8 zr10 z1mini c11,$(CAMERA_BACKEND)),-static-libstdc++ -static-libgcc) \
 		$(if $(filter rpi_libcam_caddx,$(CAMERA_BACKEND)),$(LIBCAMERA_LIBS) $(LIBJPEG_LIBS)) $(if $(UPLOAD_ANY),$(UPLOAD_MBEDTLS_LIBS))
 
 # The upload code includes Mbed TLS, which is built first (make mbedtls).
