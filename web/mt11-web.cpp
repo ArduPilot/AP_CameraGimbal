@@ -1529,6 +1529,20 @@ static int hex_value(char c)
 #define PASSWORD_HASH_ITERATIONS 20000UL
 #endif
 
+/* The password the camera ships with. While it is in use the web pages only let the admin choose a new one. The
+ * SITL builds keep it, because their tests and tools sign in with it. */
+#define WEB_SHIPPED_PASSWORD "ardupilot"
+#if defined(MT11_WEB_SITL) || defined(WEB_PORTABLE_SITL)
+#define WEB_FORCE_PASSWORD_CHANGE 0
+#else
+#define WEB_FORCE_PASSWORD_CHANGE 1
+#endif
+
+static bool is_shipped_password(const char *password, size_t length)
+{
+    return length == sizeof(WEB_SHIPPED_PASSWORD) - 1 && memcmp(password, WEB_SHIPPED_PASSWORD, length) == 0;
+}
+
 /* Random per boot, never stored: keys the cache of accepted HTTP Basic logins. */
 static unsigned char basic_cache_key[32];
 
@@ -1593,7 +1607,7 @@ static void convert_password_file(void)
 
     if (line == NULL) return;
     if (apcam::password_parse(line, length, &record) == apcam::PASSWORD_PLAIN)
-        store_password_hash(line, length, false, line, length);
+        store_password_hash(line, length, is_shipped_password(line, length), line, length);
     apcam::secure_zero(line, length);
     free(line);
 }
@@ -1621,10 +1635,11 @@ static int check_password(const char *user, size_t user_len,
             apcam::secure_zero(derived.hash, sizeof(derived.hash));
         }
     }
+    const bool shipped = valid && is_shipped_password(candidate, candidate_len);
     if (valid && (kind == apcam::PASSWORD_PLAIN ||
-                  (kind == apcam::PASSWORD_HASHED && record.iterations != PASSWORD_HASH_ITERATIONS)))
-        store_password_hash(candidate, candidate_len, kind == apcam::PASSWORD_HASHED && record.is_default,
-                            password, password_len);
+                  (kind == apcam::PASSWORD_HASHED && (record.iterations != PASSWORD_HASH_ITERATIONS ||
+                                                      record.is_default != shipped))))
+        store_password_hash(candidate, candidate_len, shipped, password, password_len);
     apcam::secure_zero(password, password_len);
     free(password);
     return valid ? 1 : 0;
@@ -1962,14 +1977,21 @@ static bool destroy_session(const char *token)
  * 2: session cookie, copied to session_token. An Authorization header is
  * always judged on its own so scripted clients never fall back to a
  * cookie. */
-static int authenticate(const APC_HTTPRequest *request, char session_token[65])
+static int authenticate(const APC_HTTPRequest *request, char session_token[65], bool *shipped_password)
 {
     size_t length;
     size_t password_len;
     char *password = read_password_line(&password_len);
+    apcam::password_record record;
 
     session_token[0] = '\0';
+    *shipped_password = false;
     if (password == NULL) return -1;
+    if (WEB_FORCE_PASSWORD_CHANGE) {
+        const apcam::password_kind kind = apcam::password_parse(password, password_len, &record);
+        *shipped_password = kind == apcam::PASSWORD_PLAIN ? is_shipped_password(password, password_len)
+                                                          : kind == apcam::PASSWORD_HASHED && record.is_default;
+    }
     apcam::secure_zero(password, password_len);
     free(password);
     if (find_header_span(request, "Authorization", &length) != NULL) {
@@ -8359,6 +8381,24 @@ static bool c13_sensor_request(int client, const APC_HTTPRequest &req)
 }
 #endif
 
+/* What a signed-in admin may still reach while the shipped password is in use: the Users page and its script, the
+ * password change, sign-out, the language choice and the icons. */
+static bool shipped_password_route(const APC_HTTPRequest *request)
+{
+    static const char *const get_routes[] = {"/users", "/users.js", "/language.js", "/favicon.ico", "/favicon.svg",
+                                             "/healthz"};
+    static const char *const post_routes[] = {"/users/password", "/logout", "/language"};
+    const bool get = strcmp(request->method, "GET") == 0;
+    if (get) {
+        for (const char *route : get_routes)
+            if (strcmp(request->path, route) == 0) return true;
+    } else {
+        for (const char *route : post_routes)
+            if (strcmp(request->path, route) == 0) return true;
+    }
+    return false;
+}
+
 static void handle_request(int fd, const char *peer)
 {
     APC_HTTPRequest request = {};
@@ -8367,6 +8407,8 @@ static void handle_request(int fd, const char *peer)
     char session_token[65];
     bool login_route;
     int auth;
+    bool shipped_password;
+    size_t header_len_unused;
 
     apply_configured_timezone();
 
@@ -8407,7 +8449,7 @@ static void handle_request(int fd, const char *peer)
         goto done;
     }
     select_language(&request);
-    auth = authenticate(&request, session_token);
+    auth = authenticate(&request, session_token, &shipped_password);
     if (auth < 0) {
         send_text_errorf(fd, 503, "Service Unavailable", S_PASSWORD_FILE_MISSING,
                          PASSWORD_PATH);
@@ -8440,6 +8482,12 @@ static void handle_request(int fd, const char *peer)
             send_text_error(fd, 401, "Unauthorized", body,
                             "WWW-Authenticate: Basic realm=\"" PRODUCT_NAME " camera\", charset=\"UTF-8\"\r\n");
         }
+        goto done;
+    }
+    if (shipped_password && !shipped_password_route(&request)) {
+        if (find_header_span(&request, "Authorization", &header_len_unused) == NULL && wants_html(&request) &&
+            strcmp(request.method, "GET") == 0) send_redirect(fd, "/users");
+        else send_text_error(fd, 403, "Forbidden", T(S_DEFAULT_PASSWORD_CHANGE), NULL);
         goto done;
     }
 #if APCAM_TARGET == APCAM_TARGET_C13
@@ -8518,7 +8566,7 @@ static void handle_request(int fd, const char *peer)
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/raw") == 0) {
         send_raw_page(fd, NULL, false);
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/users") == 0) {
-        send_users_page(fd, NULL, false);
+        send_users_page(fd, shipped_password ? T(S_DEFAULT_PASSWORD_CHANGE) : NULL, false);
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/live") == 0) {
         send_live_page(fd);
     } else if (!strcmp(request.method, "GET") && !strcmp(request.path, "/hevc-codec.wasm")) {

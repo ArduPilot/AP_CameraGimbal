@@ -21,7 +21,7 @@ import urllib.parse
 def is_hash_of(line, password):
     """web.pass holds $pbkdf2-sha256$<iterations>$<salt hex>$<hash hex> for the password."""
     parts = line.strip().split("$")
-    if len(parts) != 5 or parts[1] != "pbkdf2-sha256":
+    if len(parts) not in (5, 6) or parts[1] != "pbkdf2-sha256":
         return False
     expected = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(parts[3]), int(parts[2]), 32)
     return expected.hex() == parts[4]
@@ -1221,6 +1221,21 @@ try:
         password_path.write_text(corrupt + "\n")
         assert request("GET", "/users", corrupt)[0] == 401
         assert request("GET", "/users", "reset-password")[0] == 401
+    # The shipped password only lets the admin choose a new one.
+    password_path.write_text("ardupilot\n")
+    os.chmod(password_path, 0o600)
+    status, body, _ = request("GET", "/parameters", "ardupilot")
+    assert status == 403 and b"password it shipped with" in body
+    assert request("POST", "/reboot", "ardupilot")[0] == 403
+    status, body, _ = request("GET", "/users", "ardupilot")
+    assert status == 200 and b"password it shipped with" in body
+    assert is_hash_of(password_path.read_text(), "ardupilot") and password_path.read_text().endswith("$default\n")
+    status, body, _ = form("/users/password", "ardupilot", csrf,
+                           {"password": "second-secure-password", "confirmation": "second-secure-password"})
+    assert status == 200 and b"Admin password changed" in body
+    assert is_hash_of(password_path.read_text(), "second-secure-password") and "default" not in password_path.read_text()
+    assert request("GET", "/parameters", "second-secure-password")[0] == 200
+    assert request("GET", "/parameters", "ardupilot")[0] == 401
     password_path.write_text("new-secure-password\n")
     assert request("GET", "/users", "new-secure-password")[0] == 200
     assert is_hash_of(password_path.read_text(), "new-secure-password")

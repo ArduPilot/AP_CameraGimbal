@@ -608,6 +608,7 @@ enum string_id {
     S_USERS_UNMANAGED_MANY,
     S_USERS_LAST_KEY_NOTICE,
     S_PASSWORD_CHANGED,
+    S_DEFAULT_PASSWORD_CHANGE,
     S_KEY_ADDED_ONE,
     S_KEYS_ADDED_MANY,
     S_KEY_REMOVED,
@@ -829,7 +830,7 @@ static constexpr Translations translations = [] {
     result[S_LOGIN_USERNAME] = {"Username", "用户名", "ユーザー名"};
     result[S_LOGIN_PASSWORD] = {"Password", "密码", "パスワード"};
     result[S_LOGIN_BUTTON] = {"Log in", "登录", "ログイン"};
-    result[S_LOGIN_FIRST_TIME] = {"First time here? The username is <code>admin</code> and the password is <code>ardupilot</code> unless it has been changed on the Users page. The camera keeps the password in <code>%s</code>.", "首次使用？用户名为 <code>admin</code>，密码为 <code>ardupilot</code>（除非已在“用户”页面修改）。相机将密码保存在 <code>%s</code> 中。", "初めてお使いですか？ユーザー名は <code>admin</code>、パスワードは「ユーザー」ページで変更していない限り <code>ardupilot</code> です。パスワードはカメラ内の <code>%s</code> に保存されています。"};
+    result[S_LOGIN_FIRST_TIME] = {"First time here? The username is <code>admin</code> and the password is <code>ardupilot</code> unless it has been changed on the Users page. You will be asked to choose a new password after signing in. The camera keeps the password in <code>%s</code>.", "首次使用？用户名为 <code>admin</code>，密码为 <code>ardupilot</code>（除非已在“用户”页面修改）。登录后将要求您设置新密码。相机将密码保存在 <code>%s</code> 中。", "初めてお使いですか？ユーザー名は <code>admin</code>、パスワードは「ユーザー」ページで変更していない限り <code>ardupilot</code> です。サインイン後、新しいパスワードの設定を求められます。パスワードはカメラ内の <code>%s</code> に保存されています。"};
     result[S_LOGIN_SCRIPTED] = {"Scripted clients can keep using HTTP Basic authentication with the same credentials. This service is HTTP, not HTTPS; keep it on the isolated camera network.", "脚本客户端可继续使用相同凭据进行 HTTP Basic 认证。本服务使用 HTTP 而非 HTTPS，请仅在隔离的相机网络中使用。", "スクリプトからは同じ認証情報で HTTP Basic 認証を引き続き利用できます。このサービスは HTTPS ではなく HTTP です。隔離されたカメラ用ネットワーク内でのみ使用してください。"};
     result[S_LOGIN_EXPIRED] = {"The login form has expired; try again", "登录表单已过期，请重试", "ログインフォームの有効期限が切れました。もう一度お試しください"};
     result[S_LOGIN_INCORRECT] = {"Incorrect username or password", "用户名或密码错误", "ユーザー名またはパスワードが正しくありません"};
@@ -1446,6 +1447,7 @@ static constexpr Translations translations = [] {
     result[S_USERS_UNMANAGED_MANY] = {"%zu unrecognized authorized_keys lines preserved but not editable here.", "有 %zu 行无法识别的 authorized_keys 条目已保留，但无法在此编辑。", "認識できない authorized_keys の行が %zu 行あります。保持されますが、ここでは編集できません。"};
     result[S_USERS_LAST_KEY_NOTICE] = {"The last usable SSH key cannot be removed. Add and test a replacement before removing old keys. Existing SSH sessions are not closed.", "最后一个可用的 SSH 密钥无法删除。删除旧密钥前，请先添加并测试替代密钥。现有 SSH 会话不会被关闭。", "最後の有効な SSH 鍵は削除できません。古い鍵を削除する前に、代わりの鍵を追加して動作を確認してください。既存の SSH セッションは切断されません。"};
     result[S_PASSWORD_CHANGED] = {"Admin password changed; use it for the next login", "管理员密码已修改，下次登录时请使用新密码", "管理者パスワードを変更しました。次回のログインから新しいパスワードを使ってください"};
+    result[S_DEFAULT_PASSWORD_CHANGE] = {"This camera still has the password it shipped with. Choose a new admin password to continue.", "此相机仍在使用出厂密码。请设置新的管理员密码后再继续。", "このカメラは出荷時のパスワードのままです。続行するには新しい管理者パスワードを設定してください。"};
     result[S_KEY_ADDED_ONE] = {"1 SSH public key added", "已添加 1 个 SSH 公钥", "SSH 公開鍵を 1 件追加しました"};
     result[S_KEYS_ADDED_MANY] = {"%zu SSH public keys added", "已添加 %zu 个 SSH 公钥", "SSH 公開鍵を %zu 件追加しました"};
     result[S_KEY_REMOVED] = {"SSH public key removed", "SSH 公钥已删除", "SSH 公開鍵を削除しました"};
