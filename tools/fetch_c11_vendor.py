@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the stock SkyDroid C11 0.3.8 update and extract the images the build links against.
+"""Fetch the stock SkyDroid C11 0.3.8 update and extract the appfs image the flash package is rebuilt from.
 
 The images are SkyDroid's published firmware (the URL the SkyDroid Device Helper uses),
 checked against pinned SHA-256 values. Nothing is stored in the repository.
@@ -15,10 +15,8 @@ import zipfile
 
 URL = "http://file.skydroid.xin/camera/c11/0_3_8/update.zip"
 ZIP_SHA256 = "caea5851c3c4a30bed9bc7f5e85e7ebd198c73f755770f0bfe454651167a7c6e"
-# The appfs image is extracted first so the rootfs, which the Makefile waits for, appears last.
 IMAGES = {
     "appfs.jffs2.nor.bin.raw": "336488c648fd5398a0c742da92e998cb43258d42fad86180bd530dfc4b902b3a",
-    "rootfs.squash.bin.raw": "7182ff40135b9a1b434cf5c91e532109102c11535220f0288b27e9d80d0069b3",
 }
 
 
