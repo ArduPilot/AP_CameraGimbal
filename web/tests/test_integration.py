@@ -1417,6 +1417,21 @@ try:
     assert not temporary.exists()
     assert not (root / "mnt" / interrupted_name).exists()
 
+    # A damaged web.pass is reseeded with the shipped password at startup, which then has to be changed.
+    server.terminate()
+    server.wait(timeout=5)
+    password_path.write_text("$pbkdf2-sha256$20000$zz$yy\n")
+    os.chmod(password_path, 0o600)
+    server = subprocess.Popen(
+        [str(binary), "-p", str(port)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env={**os.environ, "MT11_WEB_CAMERA_PORT": str(camera_port), "MT11_WEB_LIVE_PORT": str(live_port)})
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and "$zz$" in password_path.read_text():
+        time.sleep(0.05)
+    assert is_hash_of(password_path.read_text(), "ardupilot") and password_path.read_text().endswith("$default\n")
+    assert request("GET", "/parameters", "ardupilot")[0] == 403
+    assert request("GET", "/users", "ardupilot")[0] == 200
+
     print("PASS login sessions, languages, parameter migration, time sync, users, native live video/PTZ, sensors, capture gallery, SSH keys and firmware upload")
 finally:
     server.terminate()

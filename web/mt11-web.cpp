@@ -1606,8 +1606,16 @@ static void convert_password_file(void)
     apcam::password_record record;
 
     if (line == NULL) return;
-    if (apcam::password_parse(line, length, &record) == apcam::PASSWORD_PLAIN)
+    const apcam::password_kind kind = apcam::password_parse(line, length, &record);
+    if (kind == apcam::PASSWORD_PLAIN) {
         store_password_hash(line, length, is_shipped_password(line, length), line, length);
+    } else if (kind == apcam::PASSWORD_CORRUPT) {
+        /* Nobody could sign in with a damaged record. Treat it as a missing one (the boot scripts seed the shipped
+         * password then): reseed it, and the shipped-password rule makes the next login choose a new password. */
+        fprintf(stderr, "%s is damaged: reset to the shipped password, which must be changed at the next login\n",
+                PASSWORD_PATH);
+        store_password_hash(WEB_SHIPPED_PASSWORD, strlen(WEB_SHIPPED_PASSWORD), true, line, length);
+    }
     apcam::secure_zero(line, length);
     free(line);
 }
