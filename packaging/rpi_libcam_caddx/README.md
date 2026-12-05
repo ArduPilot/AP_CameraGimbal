@@ -187,7 +187,8 @@ protocol v2).
   Google credentials (default `/etc/ap_cameragimbal/rclone.conf`, in rclone's
   format, which is why it has that name). If you change
   `CAMERA_APP_RCLONE_CONFIG`, set it in both the camera and the web service
-  units: the web page saves the credentials to that file and the camera reads it.
+  units: the web page saves the credentials to that file (and signs in to the
+  service over the same CA certificates) and the camera reads it.
 
 ## Cloud upload
 
@@ -195,9 +196,8 @@ The camera app can copy photos and recordings to your own Google Drive or Dropbo
 (choose the cloud service on the web Parameters page, Cloud Upload tab). It talks
 to the service directly (TLS, with the certificates in
 `/usr/local/share/ap_cameragimbal/ca-certificates.pem`), so nothing else needs
-installing on the camera. It is off by default. You provide your own
-credentials, so none of ours are involved; setting them up takes about ten
-minutes, once. It waits until the camera's clock is set, since certificates have
+installing on the camera. It is off by default. You sign in to Google Drive or
+Dropbox on the web page, once; no app of your own or other software is needed. It waits until the camera's clock is set, since certificates have
 dates.
 
 Uploads run while the camera is recording but not while the vehicle is
@@ -224,12 +224,11 @@ the lowest CPU and disk priority.
 ### Setting up the credentials
 
 **Follow the step-by-step guide: [docs/cloud-upload-setup.md](../../docs/cloud-upload-setup.md).**
-It covers creating the Google or Dropbox app, getting the token with `rclone
-authorize`, entering it on the Cloud Upload tab, and the mistakes people most often
-make. The files are stored in `/etc/ap_cameragimbal/rclone.conf`, readable
-only by root, and are never shown again. The token Google gives for the Drive scope
-covers all the files in that Google account's Drive, so use an account just for the
-camera if that matters. Revoke access at <https://myaccount.google.com/permissions>
+It covers signing in to Google Drive and Dropbox, and the mistakes people most often
+make. The credentials are stored in `/etc/ap_cameragimbal/rclone.conf`, readable
+only by root, and are never shown again. Google Drive access covers only the files
+and folders the camera created, and Dropbox access only the folder
+Apps/APCameraGimbal. Revoke access at <https://myaccount.google.com/permissions>
 (Google) or <https://www.dropbox.com/account/connected_apps> (Dropbox).
 
 `after_upload` chooses what happens to a file once it is uploaded and checked:
