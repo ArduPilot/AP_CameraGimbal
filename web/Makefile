@@ -28,10 +28,15 @@ override WEB_CXXFLAGS += -include $(abspath ../include/apcam/posix_compat.h) -Wn
 endif
 
 # The Files page shows only the media area. A developer can widen it: FILE_BROWSER_ROOT=/mnt:/app (directories
-# separated by ":"; / is everything). See mt11-web.cpp. make does not notice that it changed: touch mt11-web.cpp.
+# separated by ":"; / is everything). See mt11-web.cpp.
 ifneq ($(FILE_BROWSER_ROOT),)
 override WEB_CXXFLAGS += -DFILE_BROWSER_ROOT='"$(FILE_BROWSER_ROOT)"'
 endif
+# Rebuild the web binaries when FILE_BROWSER_ROOT changes, or is removed.
+FILE_BROWSER_STAMP := build/file-browser-root.stamp
+$(FILE_BROWSER_STAMP): FORCE
+	@mkdir -p build
+	@echo '$(FILE_BROWSER_ROOT)' | cmp -s - $@ || echo '$(FILE_BROWSER_ROOT)' > $@
 LDFLAGS ?= -static
 TEST_ROOT := $(CURDIR)/tests/runtime
 HOST_TEST := tests/mt11-web-host
@@ -137,23 +142,23 @@ FORCE:
 
 all: mt11-web
 
-mt11-web: mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/mt11/mbedtls/stamp Makefile
+mt11-web: mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/mt11/mbedtls/stamp Makefile
 	$(call progress,Linking $@)
 	$(CXX) $(WEB_CXXFLAGS) $(APCAM_CPPFLAGS) -DAPCAM_ENABLE_UPLOAD $(call web_tls_flags,build/mt11/mbedtls) $(LDFLAGS) -o $@ $< $(WEB_TLS_SOURCES) \
 		$(call web_tls_libs,build/mt11/mbedtls) -lm
 
 # SIYI A8 mini build of the same source: ARMv7 hard-float, linked against
 # the camera's glibc, without the MT11-only vendor-app, thermal and SSH pages.
-a8-web: mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/a8/mbedtls/stamp Makefile
+a8-web: mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/a8/mbedtls/stamp Makefile
 	$(call progress,Linking $@)
 	$(A8_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -DAPCAM_TARGET=APCAM_TARGET_A8 -DAPCAM_ENABLE_UPLOAD $(call web_tls_flags,build/a8/mbedtls) \
 		-o $@ $< $(WEB_TLS_SOURCES) $(call web_tls_libs,build/a8/mbedtls) -lm
 
-$(A8_HOST_CHECK): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
+$(A8_HOST_CHECK): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
 	$(call progress,Linking $@)
 	$(HOST_CXX) $(WEB_CXXFLAGS) -DAPCAM_TARGET=APCAM_TARGET_A8 -o $@ $< -lm
 
-$(HOST_TEST): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
+$(HOST_TEST): mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
 	$(call progress,Linking $@)
 	$(HOST_CXX) $(WEB_CXXFLAGS) $(APCAM_CPPFLAGS) -DMT11_WEB_TEST -DWEBROOT_PATH='"$(TEST_ROOT)/webroot"' \
 		-DAPP_DIR='"$(TEST_ROOT)/app"' \
@@ -181,13 +186,13 @@ sitl: $(SITL_TARGET)
 .PHONY: portable-sitl
 portable-sitl: $(SITL_BIN_ROOT)/mt11-web-portable
 
-$(SITL_BIN_ROOT)/mt11-web-portable: mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
+$(SITL_BIN_ROOT)/mt11-web-portable: mt11-web.cpp gcu_manifest.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
 	mkdir -p $(dir $@)
 	$(call progress,Linking $@)
 	$(HOST_CXX) $(WEB_CXXFLAGS) $(APCAM_CPPFLAGS) -DMT11_WEB_TEST -DMT11_WEB_SITL \
 		-DWEB_PORTABLE_SITL -o $@ $< -lm
 
-$(SITL_TARGET): mt11-web.cpp gcu_manifest.h Makefile $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile \
+$(SITL_TARGET): mt11-web.cpp gcu_manifest.h Makefile $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile \
 		$(if $(SITL_TLS),$(WEB_TLS_DEPS) $(HOST_MBEDTLS)/stamp)
 	mkdir -p $(dir $@)
 	$(call progress,Linking $@)
@@ -232,7 +237,7 @@ clean:
 	rm -rf tests/runtime tests/rpi-runtime build
 
 ZR10_CROSS_COMPILE ?= $(abspath ../build/zr10-deps/armv7-eabihf--uclibc--stable-2018.11-1/bin/arm-linux-)
-zr10-web: build/zr10_upgrade.h zr10_firmware.h mt11-web.cpp ../camera_app/src/compat/zr10_uclibc.cpp $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/zr10/mbedtls/stamp Makefile
+zr10-web: build/zr10_upgrade.h zr10_firmware.h mt11-web.cpp ../camera_app/src/compat/zr10_uclibc.cpp $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/zr10/mbedtls/stamp Makefile
 	$(call progress,Linking $@)
 	$(ZR10_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -Wno-unused-function -Wno-missing-field-initializers -DAPCAM_TARGET=APCAM_TARGET_ZR10 -DAPCAM_ENABLE_UPLOAD -D_FILE_OFFSET_BITS=64 \
 		$(call web_tls_flags,build/zr10/mbedtls) -o $@ $(filter %.cpp,$^) $(call web_tls_libs,build/zr10/mbedtls)
@@ -248,14 +253,14 @@ build/zr10_upgrade.h: ../tools/zr10_firmware.py ../packaging/zr10/upgrade_script
 # Raspberry Pi: native build on Raspberry Pi OS, installed beside camera-app.
 # The MAVLink headers are generated by the Z1-Mini rule below.
 RPI_MAVLINK := ../camera_app/build/mavlink/all/include
-rpi_libcam_caddx-web: mt11-web.cpp gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(RPI_MAVLINK)/all/mavlink.h $(WEB_TLS_DEPS) build/rpi_libcam_caddx/mbedtls/stamp Makefile
+rpi_libcam_caddx-web: mt11-web.cpp gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(RPI_MAVLINK)/all/mavlink.h $(WEB_TLS_DEPS) build/rpi_libcam_caddx/mbedtls/stamp Makefile
 	$(call progress,Linking $@)
 	$(RPI_CROSS_COMPILE)g++ $(WEB_CXXFLAGS) -Wno-unused-function -Wno-address-of-packed-member -DAPCAM_TARGET=APCAM_TARGET_RPI_LIBCAM_CADDX -isystem $(RPI_MAVLINK) \
 		$(call web_tls_flags,build/rpi_libcam_caddx/mbedtls) -o $@ $< $(WEB_TLS_SOURCES) $(call web_tls_libs,build/rpi_libcam_caddx/mbedtls) -lm
 
 # The RPi web service with test paths, for the host parameters test.
 # CAMERA_APP_UPLOAD_TEST_HOOKS lets the test stand a local server in for Google.
-$(RPI_HOST_CHECK): mt11-web.cpp gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(RPI_MAVLINK)/all/mavlink.h $(WEB_TLS_DEPS) $(HOST_MBEDTLS)/stamp Makefile
+$(RPI_HOST_CHECK): mt11-web.cpp gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(RPI_MAVLINK)/all/mavlink.h $(WEB_TLS_DEPS) $(HOST_MBEDTLS)/stamp Makefile
 	$(call progress,Linking $@)
 	$(HOST_CXX) $(WEB_CXXFLAGS) -Wno-unused-function -Wno-address-of-packed-member \
 		-DAPCAM_TARGET=APCAM_TARGET_RPI_LIBCAM_CADDX -isystem $(RPI_MAVLINK) -DMT11_WEB_TEST \
@@ -280,7 +285,7 @@ $(RPI_HOST_CHECK): mt11-web.cpp gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER
 
 Z1MINI_CROSS_COMPILE ?= arm-none-linux-gnueabihf-
 Z1MINI_MAVLINK := ../camera_app/build/mavlink/all/include
-z1mini-web: mt11-web.cpp gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(Z1MINI_MAVLINK)/all/mavlink.h $(WEB_TLS_DEPS) build/z1mini/mbedtls/stamp Makefile
+z1mini-web: mt11-web.cpp gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(Z1MINI_MAVLINK)/all/mavlink.h $(WEB_TLS_DEPS) build/z1mini/mbedtls/stamp Makefile
 	$(call progress,Linking $@)
 	$(Z1MINI_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -Wno-unused-function -Wno-address-of-packed-member -DAPCAM_TARGET=APCAM_TARGET_Z1_MINI -DAPCAM_ENABLE_UPLOAD -D_FILE_OFFSET_BITS=64 -I$(Z1MINI_MAVLINK) \
 		$(call web_tls_flags,build/z1mini/mbedtls) -o $@ $< $(WEB_TLS_SOURCES) $(call web_tls_libs,build/z1mini/mbedtls) -lm
@@ -293,7 +298,7 @@ endif
 # A8/ZT30). Shares the backend-independent MAVLink "all" headers with z1mini.
 C11_CROSS_COMPILE ?= arm-linux-
 C11_MAVLINK := ../camera_app/build/mavlink/all/include
-c11-web: mt11-web.cpp ../include/apcam/c11_bundle.h gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(C11_MAVLINK)/all/mavlink.h Makefile
+c11-web: mt11-web.cpp ../include/apcam/c11_bundle.h gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(C11_MAVLINK)/all/mavlink.h Makefile
 	$(call progress,Linking $@)
 	$(C11_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -Wno-unused-function -DAPCAM_TARGET=APCAM_TARGET_C11 -D_FILE_OFFSET_BITS=64 -I$(C11_MAVLINK) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter %.cpp,$^) -lm
 
@@ -306,7 +311,7 @@ C11_TEST_ROOT := $(CURDIR)/build/c11-test
 c11-capture-test: build/c11-web-host
 	python3 tests/test_c11_capture.py $< $(C11_TEST_ROOT)
 
-build/c11-web-host: mt11-web.cpp ../include/apcam/c11_bundle.h $(C11_MAVLINK)/all/mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
+build/c11-web-host: mt11-web.cpp ../include/apcam/c11_bundle.h $(C11_MAVLINK)/all/mavlink.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
 	$(HOST_CXX) $(WEB_CXXFLAGS) -Wno-unused-function -DAPCAM_TARGET=APCAM_TARGET_C11 -isystem $(C11_MAVLINK) \
 		-DAPP_DIR='"$(C11_TEST_ROOT)"' -DMEDIA_ROOT='"$(C11_TEST_ROOT)/media"' \
 		-DCAMERA_READY_PATH='"$(C11_TEST_ROOT)/ready"' -DSESSION_PATH='"$(C11_TEST_ROOT)/sessions"' \
@@ -328,11 +333,11 @@ network-status-test: $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HE
 
 # Initial ZT30 RAM services: no video ownership or persistent camera changes.
 ZT30_CROSS_COMPILE ?= arm-linux-
-zt30-dev-web: mt11-web.cpp zt30-dev-paths.h gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
+zt30-dev-web: mt11-web.cpp zt30-dev-paths.h gcu_manifest.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile
 	$(ZT30_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -DAPCAM_TARGET=APCAM_TARGET_ZT30 -DZT30_WEB_DEV -o $@ $< -lm
 
 # AP-only persistent ZT30 layout; initial native app has one RGB stream.
-zt30-web: mt11-web.cpp ../camera_app/src/config.cpp zt30-paths.h zt30-process.h zt30-upgrade.h zt30-bundle-status.h gcu_manifest.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/zt30/mbedtls/stamp Makefile
+zt30-web: mt11-web.cpp ../camera_app/src/config.cpp zt30-paths.h zt30-process.h zt30-upgrade.h zt30-bundle-status.h gcu_manifest.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(WEB_TLS_DEPS) build/zt30/mbedtls/stamp Makefile
 	$(ZT30_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -DAPCAM_TARGET=APCAM_TARGET_ZT30 -DCAMERA_APP_ZT30_DEV -DZT30_WEB_NATIVE -DAPCAM_ENABLE_UPLOAD -I../include \
 		$(call web_tls_flags,build/zt30/mbedtls) -o $@ $(filter %.cpp,$^) $(call web_tls_libs,build/zt30/mbedtls) -lm
 
@@ -348,5 +353,5 @@ rpi-web-test: $(RPI_HOST_CHECK)
 
 # C13 uses the factory uClibc runtime and the shared webroot.
 build/c13-web-nfs: override WEB_CXXFLAGS += -DAPCAM_HAVE_NFS=1
-c13-web build/c13-web-nfs: mt11-web.cpp c13/nfs.h c13/upgrade.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) z1mini_mavlink.h ../camera_app/build/mavlink/all/include/all/mavlink.h Makefile
+c13-web build/c13-web-nfs: mt11-web.cpp c13/nfs.h c13/upgrade.h $(VERSION_HEADER) $(FILE_BROWSER_STAMP) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) z1mini_mavlink.h ../camera_app/build/mavlink/all/include/all/mavlink.h Makefile
 	$(CXX) $(WEB_CXXFLAGS) -Os -DAPCAM_TARGET=APCAM_TARGET_C13 -I../include -isystem ../camera_app/build/mavlink/all/include -s -o $@ $< -lm

@@ -95,6 +95,8 @@ help:
 	@echo '  make sitl-kill          stop simulators left running from this checkout'
 	@echo 'Other:'
 	@echo '  make dependencies       fetch pinned build sources'
+	@echo '  FILE_BROWSER_ROOT=/mnt:/app  with a camera target: let the Files page show these directories (default:'
+	@echo '                          the media area only; / shows everything).'
 	@echo '  make clean'
 	@echo 'Tests and developer tools: make -f tools/dev.mk <target>'
 
