@@ -219,6 +219,7 @@ static char session_epoch[65];
 #endif
 
 #include "APC_StringBuffer.h"
+#include "../include/apcam/secret.h"
 #include "APC_WebRoot.h"
 #if APCAM_TARGET == APCAM_TARGET_Z1_MINI
 #include "APC_RecoveryPage.h"
@@ -2515,6 +2516,10 @@ static bool collect_described_parameters(const APC_HTTPRequest *request,
             continue;
         }
         value = form_value(request, parameter->form_name, &value_length);
+        if (parameter->kind == PARAM_PASSWORD && value != NULL && value_length == 0) {
+            free(value); /* the page never shows a saved secret, so an empty box keeps it */
+            continue;
+        }
         bool valid = value != NULL && value_length < sizeof(updates[0].value);
         char normalized[160] = "";
         long integer_value;
@@ -2576,6 +2581,110 @@ static bool collect_described_parameters(const APC_HTTPRequest *request,
 
 
 
+/* The raw config page never shows a saved secret (the PARAM_PASSWORD parameters): the value reads "<saved>", and
+ * "<saved>" posted back means the stored value. Applies a line at a time to "key = value" lines of those keys. */
+#define RAW_SECRET_PLACEHOLDER "<saved>"
+
+static bool raw_secret_key(const char *section, const char *key)
+{
+    for (const struct parameter &parameter : replacement_parameters)
+        if (parameter.kind == PARAM_PASSWORD && !strcmp(parameter.section, section) && !strcmp(parameter.key, key))
+            return true;
+    return false;
+}
+
+/* The trimmed value of a "key = value" line in text[0, length), which is secret if the section/key says so. */
+static bool raw_secret_line(const char *section, const char *line, size_t length,
+                            const char **value, size_t *value_length, char *key, size_t key_size)
+{
+    const char *equals = (const char *)memchr(line, '=', length);
+    if (equals == NULL || line[0] == ';' || line[0] == '#') return false;
+    size_t key_length = (size_t)(equals - line);
+    while (key_length > 0 && (line[key_length - 1] == ' ' || line[key_length - 1] == '\t')) key_length--;
+    if (key_length == 0 || key_length >= key_size) return false;
+    memcpy(key, line, key_length);
+    key[key_length] = '\0';
+    if (!raw_secret_key(section, key)) return false;
+    const char *end = line + length;
+    const char *begin = equals + 1;
+    while (begin < end && (*begin == ' ' || *begin == '\t')) begin++;
+    while (end > begin && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r')) end--;
+    *value = begin;
+    *value_length = (size_t)(end - begin);
+    return true;
+}
+
+/* The value of a secret in a config text ("" if none). */
+static void raw_stored_secret(const char *config, const char *wanted_section, const char *wanted_key,
+                              char *out, size_t out_size)
+{
+    char section[64] = "", key[64];
+    out[0] = '\0';
+    for (const char *line = config; *line != '\0';) {
+        const char *newline = strchr(line, '\n');
+        size_t length = newline != NULL ? (size_t)(newline - line) : strlen(line);
+        if (line[0] == '[') {
+            const char *close = (const char *)memchr(line, ']', length);
+            if (close != NULL && (size_t)(close - line) < sizeof(section)) {
+                memcpy(section, line + 1, (size_t)(close - line) - 1);
+                section[close - line - 1] = '\0';
+            }
+        } else if (!strcmp(section, wanted_section)) {
+            const char *value;
+            size_t value_length;
+            if (raw_secret_line(section, line, length, &value, &value_length, key, sizeof(key)) &&
+                !strcmp(key, wanted_key) && value_length < out_size) {
+                memcpy(out, value, value_length);
+                out[value_length] = '\0';
+            }
+        }
+        line += length + (newline != NULL ? 1 : 0);
+    }
+}
+
+/* mask: replace each saved secret value with the placeholder. Otherwise replace each placeholder with the
+ * secret stored in stored_config. The result is malloc'd, or NULL. */
+static char *raw_secrets_transform(const char *config, const char *stored_config, bool mask)
+{
+    APC_StringBuffer out;
+    char section[64] = "", key[64], stored[512];
+    out.reset();
+    for (const char *line = config; *line != '\0';) {
+        const char *newline = strchr(line, '\n');
+        size_t length = newline != NULL ? (size_t)(newline - line) : strlen(line);
+        const char *value;
+        size_t value_length;
+        if (line[0] == '[') {
+            const char *close = (const char *)memchr(line, ']', length);
+            if (close != NULL && (size_t)(close - line) < sizeof(section)) {
+                memcpy(section, line + 1, (size_t)(close - line) - 1);
+                section[close - line - 1] = '\0';
+            }
+        }
+        bool change = line[0] != '[' && raw_secret_line(section, line, length, &value, &value_length, key, sizeof(key)) &&
+                      (mask ? value_length > 0
+                            : value_length == strlen(RAW_SECRET_PLACEHOLDER) &&
+                              !memcmp(value, RAW_SECRET_PLACEHOLDER, value_length));
+        if (change) {
+            if (!mask) raw_stored_secret(stored_config, section, key, stored, sizeof(stored));
+            out.append(key);
+            out.append(" = ");
+            out.append(mask ? RAW_SECRET_PLACEHOLDER : stored);
+            if (!mask) apcam::secure_zero(stored, sizeof(stored));
+        } else {
+            char *copy = (char *)malloc(length + 1);
+            if (copy == NULL) return NULL;
+            memcpy(copy, line, length);
+            copy[length] = '\0';
+            out.append(copy);
+            free(copy);
+        }
+        if (newline != NULL) out.append("\n");
+        line += length + (newline != NULL ? 1 : 0);
+    }
+    return out.release();
+}
+
 static bool collect_replacement_parameter_updates(
     const APC_HTTPRequest *request, struct ini_update *updates, size_t capacity,
     size_t *update_count, char *error, size_t error_size)
@@ -2604,7 +2713,15 @@ static bool collect_replacement_parameter_updates(
         snprintf(error, error_size, "%s", T(S_E_NETWORK));
         return false;
     }
-    const char *enabled = "false", *host = "", *signing = "false", *passphrase = "";
+    /* A saved passphrase stays in force when the page leaves its box empty. */
+    char stored_passphrase[512];
+    size_t stored_length = 0;
+    char *stored_config = read_file(REPLACEMENT_CONFIG_PATH, MAX_CONFIG, &stored_length);
+    raw_stored_secret(stored_config != NULL ? stored_config : "", "support_proxy", "signing_passphrase",
+                      stored_passphrase, sizeof(stored_passphrase));
+    if (stored_config != NULL) apcam::secure_zero(stored_config, stored_length);
+    free(stored_config);
+    const char *enabled = "false", *host = "", *signing = "false", *passphrase = stored_passphrase;
     const char *video1_port = "0", *video2_port = "0", *video1_name = "", *video2_name = "";
     const char *video3_port = "0", *video3_name = "";
     for (size_t i = 0; i < count; i++) {
@@ -5094,8 +5211,19 @@ static void append_parameter_field(APC_StringBuffer *page, const char *config,
             page->appendf("\" type=number min=\"%.8g\" max=\"%.10g\" step=\"%.8g\" value=\"",
                        minimum, maximum, parameter->step);
         }
-        if (present) page->append_html(display_value);
-        page->append("\">");
+        if (parameter->kind == PARAM_PASSWORD) {
+            /* A saved secret is never sent back: the box stays empty and an empty box keeps it. */
+            page->append("\"");
+            if (value[0] != '\0') {
+                page->append(" placeholder=\"");
+                page->append_html(T(S_UPLOAD_CRED_REPLACE));
+                page->append("\"");
+            }
+            page->append(">");
+        } else {
+            if (present) page->append_html(display_value);
+            page->append("\">");
+        }
         if (!strcmp(parameter->form_name, "network_uart_device_override")) {
             /* Suggestions only: any valid device or udp:// address can be typed. */
             page->append("<datalist id=uart_device_override_choices>");
@@ -5873,6 +6001,11 @@ static char *render_raw_page(const char *message, bool message_is_error, size_t 
     (void)config_len;
     if (config == NULL) config = strdup("");
     if (config == NULL) return NULL;
+    char *masked = raw_secrets_transform(config, NULL, true);
+    apcam::secure_zero(config, strlen(config));
+    free(config);
+    if (masked == NULL) return NULL;
+    config = masked;
     page.reset();
     snprintf(title, sizeof(title), T(S_TITLE_RAW), PRODUCT_NAME);
     append_head(&page, title, page_style, NULL);
@@ -8626,6 +8759,17 @@ static void handle_request(int fd, const char *peer)
                 send_raw_page(fd, T(S_E_NO_CONFIG_DATA), true);
             } else {
                 normalize_newlines(config, &config_len);
+                size_t stored_len = 0;
+                char *stored = read_file(config_path(kind), MAX_CONFIG, &stored_len);
+                char *restored = raw_secrets_transform(config, stored != NULL ? stored : "", false);
+                if (stored != NULL) apcam::secure_zero(stored, stored_len);
+                free(stored);
+                if (restored != NULL) {
+                    apcam::secure_zero(config, config_len);
+                    free(config);
+                    config = restored;
+                    config_len = strlen(config);
+                }
                 if (!save_config(config_path(kind), config_backup_path(kind),
                                  config, config_len, error, sizeof(error))) {
                     log_message("config save failed for %s: %s", peer, error);

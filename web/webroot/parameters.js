@@ -173,7 +173,7 @@
     }
     if (value('proxy_enabled') === 'true') {
       if (!value('proxy_host')) invalid(get('proxy_host'));
-      if (value('proxy_signing') === 'true' && !value('proxy_signing_passphrase')) invalid(get('proxy_signing_passphrase'));
+      if (value('proxy_signing') === 'true' && !value('proxy_signing_passphrase') && !get('proxy_signing_passphrase').placeholder) invalid(get('proxy_signing_passphrase'));
       const usedPorts = new Set();
       for (const n of [1, 2, 3]) {
         if (!get('proxy_video' + n + '_port')) continue;

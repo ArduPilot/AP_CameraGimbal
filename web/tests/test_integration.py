@@ -900,12 +900,35 @@ try:
     subprocess.run(["node", "--check"], input=validation_script, check=True)
     check_parameters_browser(loaded_proxy, validation_script)
     browser_proxy = dict(valid_proxy)
-    for name in ("proxy_signing_passphrase", "proxy_publish_password", "proxy_video1_name"):
-        browser_proxy[name] = input_value(loaded_proxy, name)
-        assert browser_proxy[name] == valid_proxy[name]
+    # A saved secret is never sent back: the box is empty with a placeholder, and an empty box keeps it.
+    for name in ("proxy_signing_passphrase", "proxy_publish_password"):
+        assert input_value(loaded_proxy, name) == ""
+        assert re.search(r'name="' + name + r'"[^>]* placeholder="Saved; enter a new one to replace it"',
+                         loaded_proxy.decode())
+        browser_proxy[name] = ""
+    browser_proxy["proxy_video1_name"] = input_value(loaded_proxy, "proxy_video1_name")
+    assert browser_proxy["proxy_video1_name"] == valid_proxy["proxy_video1_name"]
+    for secret in (b"a signing phrase", b"publish&amp;?=secret", b"publish&?=secret"):
+        assert secret not in loaded_proxy and secret not in proxy_body
     _, saved_proxy, _ = form("/parameters", "initial-password", csrf, browser_proxy)
     assert b"Parameters saved" in saved_proxy
     assert (root / "app" / "camera.ini").read_text() == proxy_config
+
+    # /raw shows <saved> for each secret, and posting it back keeps the stored value.
+    _, raw_page, _ = request("GET", "/raw", "initial-password")
+    assert b"a signing phrase" not in raw_page and b"publish" not in raw_page.replace(b"publish_password", b"")
+    raw_text = html.unescape(re.search(r"<textarea[^>]*>(.*?)</textarea>", raw_page.decode(), re.S).group(1)).lstrip("\n")
+    assert "signing_passphrase = <saved>" in raw_text and "publish_password = <saved>" in raw_text
+    status, _, _ = form("/config", "initial-password", csrf,
+                        {"config": raw_text.replace("video1_name = Front Camera", "video1_name = Rear Camera")})
+    assert status == 200
+    assert (root / "app" / "camera.ini").read_text() == proxy_config.replace("Front Camera", "Rear Camera")
+    status, _, _ = form("/config", "initial-password", csrf,
+                        {"config": raw_text.replace("signing_passphrase = <saved>", "signing_passphrase = \"new phrase\"")})
+    assert 'signing_passphrase = "new phrase"' in (root / "app" / "camera.ini").read_text()
+    assert "publish_password = publish&?=secret" in (root / "app" / "camera.ini").read_text() or \
+        'publish_password = "publish&?=secret"' in (root / "app" / "camera.ini").read_text()
+    (root / "app" / "camera.ini").write_text(proxy_config)
     assert b'Secondary IPv4 address/prefix' in loaded_proxy
     assert b'placeholder="192.168.2.97/24"' not in loaded_proxy
     assert b'For example 192.168.144.27/24' in loaded_proxy
@@ -917,7 +940,7 @@ try:
                     {"network_secondary_address": "192.168.2.97"},
                     {"network_secondary_address": "192.0.2.25/33"},
                     {"network_gateway": "bad"}, {"proxy_host": "bad/host"},
-                    {"proxy_signing_passphrase": ""}, {"proxy_video2_port": "40001"},
+                    {"proxy_video2_port": "40001"},
                     {"proxy_video3_port": "40002"}, {"proxy_video3_name": ""},
                     {"proxy_video1_name": ""}, {"proxy_mavlink_port": "65536"}):
         _, invalid_body, _ = form("/parameters", "initial-password", csrf, dict(valid_proxy, **changes))
@@ -926,7 +949,9 @@ try:
             assert b"Optional second address, for example 192.168.20.25/24" in invalid_body
         assert (root / "app" / "camera.ini").read_text() == proxy_config
         for name, value in dict(valid_proxy, **changes).items():
-            if name.startswith("proxy_") and name not in ("proxy_enabled", "proxy_signing"):
+            if name in ("proxy_signing_passphrase", "proxy_publish_password"):
+                assert input_value(invalid_body, name) == "", name  # a rejected secret is not echoed either
+            elif name.startswith("proxy_") and name not in ("proxy_enabled", "proxy_signing"):
                 assert input_value(invalid_body, name) == value, name
     # Preserve even values after the first invalid field, without injecting HTML.
     rejected = dict(valid_proxy, brightness="101", proxy_host="changed.example.org",
@@ -958,9 +983,16 @@ try:
     assert input_value(legacy_body, "network_secondary_address") == ""
     assert input_value(legacy_body, "network_gateway") == ""
     (root / "app" / "camera.ini").write_text(proxy_config)
-    # Restore disabled defaults, including clearing both optional secrets.
+    # Restore disabled defaults: empty secret boxes keep the secrets, and deleting their lines on /raw clears them.
     status, _, _ = form("/parameters", "initial-password", csrf, replacement_parameters)
-    assert status == 200 and (root / "app" / "camera.ini").read_text() == saved_config
+    kept = (root / "app" / "camera.ini").read_text()
+    assert status == 200 and "signing_passphrase" in kept and "publish_password" in kept
+    cleared = "".join(line for line in kept.splitlines(True) if not line.startswith(("signing_passphrase", "publish_password")))
+    status, _, _ = form("/config", "initial-password", csrf, {"config": cleared})
+    final = (root / "app" / "camera.ini").read_text()
+    assert status == 200 and "signing_passphrase" not in final and "publish_password" not in final
+    assert "enabled = false" in final
+    saved_config = final  # the baseline for the rejected saves below
 
     for invalid_id in ("-1", "256", "1.5"):
         invalid_parameters = dict(replacement_parameters, mavlink_system_id=invalid_id)
