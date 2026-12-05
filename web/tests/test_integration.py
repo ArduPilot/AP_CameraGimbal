@@ -17,6 +17,15 @@ import threading
 import time
 import urllib.parse
 
+
+def is_hash_of(line, password):
+    """web.pass holds $pbkdf2-sha256$<iterations>$<salt hex>$<hash hex> for the password."""
+    parts = line.strip().split("$")
+    if len(parts) != 5 or parts[1] != "pbkdf2-sha256":
+        return False
+    expected = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(parts[3]), int(parts[2]), 32)
+    return expected.hex() == parts[4]
+
 from test_parameters_browser import check_parameters_browser
 from test_reboot_browser import check_reboot_browser
 from test_live_language_browser import check_live_browser, check_language_browser, check_login_language_browser
@@ -29,7 +38,7 @@ shutil.rmtree(root, ignore_errors=True)
 (root / "app" / "dropbear").mkdir(parents=True)
 (root / "mnt").mkdir()
 shutil.copytree(Path(__file__).resolve().parents[1] / "webroot", root / "webroot")
-(root / "app" / "web.pass").write_text("initial-password\n", encoding="utf-8")
+(root / "app" / "web.pass").write_text("initial-password\n", encoding="utf-8")  # the server hashes it at start
 os.chmod(root / "app" / "web.pass", 0o600)
 (root / "app" / "dropbear" / "authorized_keys").write_text("", encoding="utf-8")
 (root / "app" / "config.ini").write_text(
@@ -1185,7 +1194,7 @@ try:
         {"password": "new-secure-password", "confirmation": "wrong-password"},
     )
     assert status == 400
-    assert (root / "app" / "web.pass").read_text() == "initial-password\n"
+    assert is_hash_of((root / "app" / "web.pass").read_text(), "initial-password")
 
     status, body, _ = form(
         "/users/password",
@@ -1195,10 +1204,26 @@ try:
     )
     assert status == 200 and b"Admin password changed" in body
     password_path = root / "app" / "web.pass"
-    assert password_path.read_text() == "new-secure-password\n"
+    assert is_hash_of(password_path.read_text(), "new-secure-password")
     assert password_path.stat().st_mode & 0o777 == 0o600
     assert request("GET", "/users", "initial-password")[0] == 401
     assert request("GET", "/users", "new-secure-password")[0] == 200
+    assert (root / "sessions.basic").stat().st_mode & 0o777 == 0o600
+
+    # A plaintext web.pass (written by hand to reset the password) is accepted and becomes a hash.
+    password_path.write_text("reset-password\n")
+    os.chmod(password_path, 0o600)
+    assert request("GET", "/users", "reset-password")[0] == 200
+    assert is_hash_of(password_path.read_text(), "reset-password")
+    assert request("GET", "/users", "new-secure-password")[0] == 401
+    # A corrupt record never matches, not even the record text itself as the password.
+    for corrupt in ("$pbkdf2-sha256$5$00$00", "$pbkdf2-sha256$20000$zz$yy", "$pbkdf2-sha256$99999999999$00$00"):
+        password_path.write_text(corrupt + "\n")
+        assert request("GET", "/users", corrupt)[0] == 401
+        assert request("GET", "/users", "reset-password")[0] == 401
+    password_path.write_text("new-secure-password\n")
+    assert request("GET", "/users", "new-secure-password")[0] == 200
+    assert is_hash_of(password_path.read_text(), "new-secure-password")
 
     csrf = get_csrf("new-secure-password")
     key_blob = base64.b64encode(b"integration-test-public-key-material").decode()

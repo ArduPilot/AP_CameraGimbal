@@ -9,14 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "apcam/secret.h"
 
-/* Overwrites memory that held a secret. explicit_bzero is not in every C library the cameras use (uClibc
- * lacks it), and a plain memset can be optimised away; stores through a volatile pointer are not. */
-static inline void secure_zero(void *memory, size_t length)
-{
-    volatile unsigned char *p = (volatile unsigned char *)memory;
-    while (length--) *p++ = 0;
-}
+using apcam::secure_zero;
 
 static inline void set_error(char *error, size_t size, const char *format, ...)
 {
