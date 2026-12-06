@@ -2501,7 +2501,8 @@ static bool video_format_parameter(size_t index)
 {
     const char *name = ca_config_param_name(index);
 #if APCAM_TARGET == APCAM_TARGET_C13
-    if (!strcmp(name, "VIDEO_MAIN_KBPS") || !strcmp(name, "VIDEO_SUB_KBPS")) return true;
+    if (!strcmp(name, "VIDEO_MAIN_KBPS") || !strcmp(name, "VIDEO_SUB_KBPS") || !strcmp(name, "REC_MAIN_KBPS") || !strcmp(name, "REC_MAIN_FPS") || !strcmp(name, "VIDEO_SUB_FPS") ||
+        !strcmp(name, "VIDEO_MAIN_FPS")) return true;
 #endif
     return strcmp(name, "REC_CODEC") == 0 || strcmp(name, "REC_RESOLUTION") == 0 ||
         strcmp(name, "VIDEO_MAIN_RES") == 0 || strcmp(name, "VIDEO_SUB_RES") == 0 ||

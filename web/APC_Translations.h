@@ -144,12 +144,24 @@ enum string_id {
     S_P_SUB_BITRATE,
     S_H_STREAM_BITRATE,
 #endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    S_P_SUB_FPS,
+    S_H_SUB_FPS,
+#endif
     S_P_MAIN_BITRATE,
     S_H_MAIN_BITRATE,
 #endif
 #if APCAM_HAVE_VIDEO_FRAME_RATE
     S_P_MAIN_FPS,
     S_H_MAIN_FPS,
+#endif
+#if APCAM_HAVE_RECORD_BITRATE
+    S_P_RECORD_BITRATE,
+    S_H_RECORD_BITRATE,
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    S_P_RECORD_FPS,
+    S_H_RECORD_FPS,
 #endif
 #if APCAM_HAVE_PHOTO_RESOLUTION
     S_P_PHOTO_RESOLUTION,
@@ -957,12 +969,45 @@ static constexpr Translations translations = [] {
 #if APCAM_HAVE_VIDEO_FRAME_RATE
     result[S_P_MAIN_FPS] = {"Main RTSP frame rate (fps)", "主 RTSP 流帧率 (fps)", "メイン RTSP フレームレート (fps)"};
     result[S_H_MAIN_FPS] = {
-        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps; default " APCAM_STRING_VALUE(APCAM_FRAME_RATE)
-            ", the highest rate this camera supports. Applies after the camera app restarts.",
-        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps，默认 " APCAM_STRING_VALUE(APCAM_FRAME_RATE)
-            "，为本相机支持的最高帧率。重启相机程序后生效。",
-        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps、初期値 " APCAM_STRING_VALUE(APCAM_FRAME_RATE)
-            "（このカメラが対応する最高値）。カメラアプリの再起動後に反映されます。"};
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps; default " APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_FPS)
+            ". Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps，默认 " APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_FPS)
+            "。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps、初期値 " APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_FPS)
+            "。カメラアプリの再起動後に反映されます。"};
+#endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    result[S_P_SUB_FPS] = {"Secondary stream frame rate (fps)", "次视频流帧率 (fps)", "サブストリームのフレームレート (fps)"};
+    result[S_H_SUB_FPS] = {
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps; default "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS) ". Applies to this stream's live view and its recording. A lower rate "
+            "reduces the encoder load. Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps，默认 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS) "。同时作用于该视频流的实时画面和录像。较低的帧率可降低编码负载。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps、初期値 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS) "。このストリームのライブ映像と録画の両方に適用されます。低くするとエンコーダー負荷が下がります。カメラアプリの再起動後に反映されます。"};
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    result[S_P_RECORD_FPS] = {"Recording frame rate (fps)", "录像帧率 (fps)", "録画フレームレート (fps)"};
+    result[S_H_RECORD_FPS] = {
+        APCAM_STRING_VALUE(APCAM_RECORD_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_RECORD_FPS_MAX) " fps; default "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_FPS) ". A lower rate leaves the video encoder more room for the live and "
+            "thermal streams. Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_RECORD_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_RECORD_FPS_MAX) " fps，默认 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_FPS) "。较低的帧率可为实时流和热成像流留出更多编码余量。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_RECORD_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_RECORD_FPS_MAX) " fps、初期値 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_FPS) "。低くすると、ライブ映像と熱画像のエンコーダー余裕が増えます。カメラアプリの再起動後に反映されます。"};
+#endif
+#if APCAM_HAVE_RECORD_BITRATE
+    result[S_P_RECORD_BITRATE] = {"Recording bitrate (kbps)", "录像码率 (kbps)", "録画ビットレート (kbps)"};
+    result[S_H_RECORD_BITRATE] = {
+        APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "–" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps; default "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) ". Recordings use the full capture size and frame rate. "
+            "Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "–" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps，默认 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。录像使用完整的采集分辨率和帧率。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "～" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps、初期値 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。録画は撮像時の解像度とフレームレートで行います。カメラアプリの再起動後に反映されます。"};
 #endif
 #if APCAM_HAVE_PHOTO_RESOLUTION
     result[S_P_PHOTO_RESOLUTION] = {"Photo resolution", "照片分辨率", "写真の解像度"};
