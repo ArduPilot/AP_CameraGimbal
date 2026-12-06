@@ -946,7 +946,14 @@ static constexpr Translations translations = [] {
 #if APCAM_HAVE_SUB_BITRATE
     result[S_P_SUB_BITRATE] = {"Sub RTSP bitrate (kbps)", "子 RTSP 流码率 (kbps)", "サブ RTSP ビットレート (kbps)"};
     result[S_H_STREAM_BITRATE] = {"Encoder bitrate for this stream and its recording.", "此视频流及其录像的编码码率。", "このストリームと録画のエンコーダービットレート。"};
+#if APCAM_HAVE_RECORD_BITRATE
+    /* the RGB recording has its own bitrate; only the thermal stream shares one with its recording */
+    result[S_H_MAIN_BITRATE] = {"Encoder bitrate for the RGB live stream. The RGB recording has its own bitrate (Recording bitrate).",
+                                "RGB 实时流的编码码率。RGB 录像使用单独的码率（录像码率）。",
+                                "RGB ライブストリームのエンコーダービットレート。RGB 録画には別のビットレート（録画ビットレート）があります。"};
+#else
     result[S_H_MAIN_BITRATE] = result[S_H_STREAM_BITRATE];
+#endif
 #elif defined(CAMERA_APP_ZT30_DEV)
     /* the native ZT30 sets the RGB stream only, at start-up; recordings keep their own rate */
     result[S_H_MAIN_BITRATE] = {
@@ -1169,7 +1176,7 @@ static constexpr Translations translations = [] {
     result[S_P_SUB_CODEC] = {"Sub RTSP codec", "子 RTSP 流编码格式", "サブ RTSP コーデック"};
     result[S_H_SUB_CODEC] = {"Codec of rtsp://CAMERA:8554/video2.", "rtsp://CAMERA:8554/video2 的编码格式。", "rtsp://CAMERA:8554/video2 のコーデック。"};
     result[S_P_MAIN_ALIAS] = {"Main RTSP alias", "主 RTSP 流别名", "メイン RTSP エイリアス"};
-    result[S_H_MAIN_ALIAS] = {"Extra path serving the same stream as /video1, for example the vendor's main.264. The configured name stays available. For .264/.265, the other suffix also works if free, regardless of codec. Letters, digits, dot, dash and underscore; blank for none.", "以另一路径提供与 /video1 相同的视频流，例如厂商的 main.264。配置的路径始终保留。对于 .264 或 .265，无论编码格式如何，另一后缀的路径若未被占用也可使用。仅限字母、数字、点、连字符和下划线；留空则不提供。", "/video1 と同じストリームを別のパス名でも提供します（例: メーカー標準の main.264）。設定したパス名はそのまま使えます。拡張子が .264 または .265 の場合、コーデックにかかわらず、もう一方の拡張子のパスも空いていれば使えます。英数字、ドット、ハイフン、アンダースコアのみ。空欄で無効。"};
+    result[S_H_MAIN_ALIAS] = {"Extra path serving the same stream as /video1, for example the vendor's main.264. The configured name stays available. For .264/.265, the other suffix also works if free, regardless of codec. Letters, digits, dot, dash, underscore and equals; blank for none.", "以另一路径提供与 /video1 相同的视频流，例如厂商的 main.264。配置的路径始终保留。对于 .264 或 .265，无论编码格式如何，另一后缀的路径若未被占用也可使用。仅限字母、数字、点、连字符、下划线和等号；留空则不提供。", "/video1 と同じストリームを別のパス名でも提供します（例: メーカー標準の main.264）。設定したパス名はそのまま使えます。拡張子が .264 または .265 の場合、コーデックにかかわらず、もう一方の拡張子のパスも空いていれば使えます。英数字、ドット、ハイフン、アンダースコア、イコールのみ。空欄で無効。"};
     result[S_P_SUB_ALIAS] = {"Sub RTSP alias", "子 RTSP 流别名", "サブ RTSP エイリアス"};
     result[S_H_SUB_ALIAS] = {"Extra path serving the same stream as /video2; blank for none.", "以另一路径提供与 /video2 相同的视频流；留空则不提供。", "/video2 と同じストリームを別のパス名でも提供します。空欄で無効。"};
     result[S_H_BRIGHTNESS_MT11] = {"Visible-camera ISP brightness, applied to both RGB sensors.", "可见光相机 ISP 亮度，同时应用于两个 RGB 传感器。", "可視光カメラの ISP の明るさ。両方の RGB センサーに適用されます。"};

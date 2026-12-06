@@ -608,7 +608,9 @@ private:
                 strcmp(field->key, "network_interface") == 0 || strcmp(field->key, "interface") == 0) {
                 for (size_t i = 0; i < length; i++) {
                     unsigned char c = (unsigned char)value[i];
-                    if (!isalnum(c) && c != '.' && c != '-' && c != '_') return -1;
+                    /* an alias is one RTSP path segment; '=' allows the SkyDroid names such as stream=1 */
+                    if (!isalnum(c) && c != '.' && c != '-' && c != '_' &&
+                        !(c == '=' && strcmp(field->key, "alias") == 0)) return -1;
                 }
             }
             if (length != 0U && (strcmp(field->key, "network_gateway") == 0 || strcmp(field->key, "gateway") == 0)) {

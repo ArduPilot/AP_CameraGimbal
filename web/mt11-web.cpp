@@ -2423,7 +2423,7 @@ static bool valid_text_parameter(const struct parameter *parameter,
         return apcam_ipv4_prefix(text, &address, &prefix);
     }
     if (!strcmp(parameter->key, "alias")) /* one RTSP path segment */
-        return strspn(text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == length;
+        return strspn(text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-=") == length;
     if (strcmp(parameter->section, "support_proxy") == 0) {
         for (size_t i = 0; i < length; i++) {
             unsigned char c = (unsigned char)text[i];
