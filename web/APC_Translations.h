@@ -944,7 +944,7 @@ static constexpr Translations translations = [] {
 #if APCAM_HAVE_VIDEO_BITRATE
     result[S_P_MAIN_BITRATE] = {"Main RTSP bitrate (kbps)", "主 RTSP 流码率 (kbps)", "メイン RTSP ビットレート (kbps)"};
 #if APCAM_HAVE_SUB_BITRATE
-    result[S_P_SUB_BITRATE] = {"Secondary RTSP bitrate (kbps)", "次 RTSP 流码率 (kbps)", "サブ RTSP ビットレート (kbps)"};
+    result[S_P_SUB_BITRATE] = {"Sub RTSP bitrate (kbps)", "子 RTSP 流码率 (kbps)", "サブ RTSP ビットレート (kbps)"};
     result[S_H_STREAM_BITRATE] = {"Encoder bitrate for this stream and its recording.", "此视频流及其录像的编码码率。", "このストリームと録画のエンコーダービットレート。"};
     result[S_H_MAIN_BITRATE] = result[S_H_STREAM_BITRATE];
 #elif defined(CAMERA_APP_ZT30_DEV)
@@ -977,7 +977,7 @@ static constexpr Translations translations = [] {
             "。カメラアプリの再起動後に反映されます。"};
 #endif
 #if APCAM_HAVE_SUB_FRAME_RATE
-    result[S_P_SUB_FPS] = {"Secondary stream frame rate (fps)", "次视频流帧率 (fps)", "サブストリームのフレームレート (fps)"};
+    result[S_P_SUB_FPS] = {"Sub RTSP frame rate (fps)", "子 RTSP 流帧率 (fps)", "サブ RTSP フレームレート (fps)"};
     result[S_H_SUB_FPS] = {
         APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps; default "
             APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS) ". Applies to this stream's live view and its recording. A lower rate "
