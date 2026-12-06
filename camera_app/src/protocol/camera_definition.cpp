@@ -84,6 +84,15 @@ static const struct ca_camera_parameter parameters[] = {
 #if APCAM_HAVE_SUB_BITRATE
     CONFIG("VIDEO_SUB_KBPS", "Secondary stream bitrate (kbps)"),
 #endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    CONFIG("VIDEO_SUB_FPS", "Secondary stream frame rate (fps)"),
+#endif
+#if APCAM_HAVE_RECORD_BITRATE
+    CONFIG("REC_MAIN_KBPS", "Recording bitrate (kbps)"),
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    CONFIG("REC_MAIN_FPS", "Recording frame rate (fps)"),
+#endif
     CONFIG("VIDEO_SUB_CODEC", "Secondary stream codec"),
 #endif
 #if APCAM_HAVE_RECORDING_RESOLUTION
