@@ -1,4 +1,5 @@
 #include "pipeline.h"
+#include "frame_pacer.h"
 #include "camera_app/log.h"
 #include <atomic>
 #include <cerrno>
@@ -180,7 +181,7 @@ public:
     bool open(unsigned stream_w, unsigned stream_h, unsigned stream_fps, unsigned kbps, bool hevc)
     {
         fps = stream_fps ? stream_fps : 30;
-        period_us = 1000000ULL / fps;
+        stream_pacer.set_rate(fps);
         fd = ::open("/dev/video22", O_RDWR|O_NONBLOCK|O_CLOEXEC);
         v4l2_format f{}; f.type = type;
         if (fd < 0 || !ctl(fd, VIDIOC_G_FMT, &f)) return false;
@@ -216,9 +217,7 @@ public:
         if (!dequeue(idx, pts)) return false;
         ++captured;
         if (rec_active && record_due(pts)) offer_record(idx, pts);
-        if (pts >= next_due_us) {
-            // Even cadence at the stream rate; resynchronise after a long stall.
-            next_due_us = (next_due_us && pts < next_due_us + 4*period_us) ? next_due_us + period_us : pts + period_us;
+        if (stream_pacer.take(pts)) {
             have = encode_stream(idx, pts, frame, key);
             if (have) ++stream_encoded;
         }
@@ -249,7 +248,7 @@ public:
             return false;
         }
         rec_fps = fps_limit < 1 || fps_limit > 30 ? 30 : fps_limit;
-        rec_due_us = 0;
+        rec_pacer.set_rate(rec_fps);
         if (!rec_enc.open(4, false, sw, sh, rec_fps, kbps, hevc, rec_fps, true)) return false;
         const Resources after = read_resources();
         ca_log("C13 recording encoder took %d kB of CMA", int(after.cma_used_kb) - int(r.cma_used_kb));
@@ -392,11 +391,7 @@ private:
     // The recorder frame rate can be capped below the capture rate; frames are chosen by time.
     bool record_due(uint64_t pts)
     {
-        if (rec_fps >= 30) return true;
-        if (pts < rec_due_us) return false;
-        const uint64_t period = 1000000ULL / rec_fps;
-        rec_due_us = (rec_due_us && pts < rec_due_us + 4*period) ? rec_due_us + period : pts + period;
-        return true;
+        return rec_pacer.take(pts);
     }
 
     void offer_record(unsigned idx, uint64_t pts)
@@ -526,7 +521,7 @@ private:
     int fd{-1};
     v4l2_buf_type type{V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE};
     unsigned sw{}, sh{}, pitch{}, size{}, fps{30};
-    uint64_t period_us{33333}, next_due_us{};
+    FramePacer stream_pacer;
     MB_BLK mb[buffers]{};
     std::mutex refs_mutex;
     unsigned refs[buffers]{};
@@ -535,7 +530,7 @@ private:
     int scaler_out{};
     unsigned captured{}, stream_encoded{};
     unsigned rec_fps{30};
-    uint64_t rec_due_us{};
+    FramePacer rec_pacer;
     uint64_t scale_us{}, live_encode_us{};
     uint64_t started_s{}, last_stats_s{};
     bool baseline_set{};
@@ -571,7 +566,7 @@ struct C13Pipeline::State {
     static constexpr unsigned thermal_buffers = 8;
     struct { uint8_t *data{}; size_t length{}; } buffers[thermal_buffers];
     bool streaming{}, have_image{};
-    uint64_t next_due_us{};  // thermal: the next frame time to encode, for the fps cap
+    FramePacer pacer;  // thermal: keeps the frames the fps cap needs
     VIDEO_FRAME_INFO_S input{};
     uint8_t *pixels{};
     std::vector<unsigned> xmap;
@@ -626,7 +621,7 @@ void C13Pipeline::stop_media() { RK_MPI_SYS_Exit(); }
 bool C13Pipeline::open(unsigned stream, unsigned w, unsigned h, unsigned fps, unsigned kbps, bool hevc)
 {
     State &v = *s;
-    v.stream = stream; v.width = w; v.height = h; v.fps = fps;
+    v.stream = stream; v.width = w; v.height = h; v.fps = fps; v.pacer.set_rate(fps);
     if (!stream) {
         v.rgb.reset(new RgbPath);
         return v.rgb->open(w, h, fps, kbps, hevc);
@@ -702,9 +697,7 @@ bool C13Pipeline::video(std::vector<uint8_t> &frame, uint64_t &pts, bool &key, b
         <= plane.bytesused-plane.data_offset;
     pts = uint64_t(b.timestamp.tv_sec)*1000000 + b.timestamp.tv_usec;
     // The sensor runs at its own rate; encode only the frames the configured rate needs.
-    const uint64_t period = 1000000ULL / (v.fps ? v.fps : 1), slack = period / 8;
-    if (valid && pts + slack < v.next_due_us) { v.queue(b.index); have = false; return true; }
-    if (valid) v.next_due_us = (v.next_due_us && pts < v.next_due_us + period) ? v.next_due_us + period : pts + period;
+    if (valid && !v.pacer.take(pts)) { v.queue(b.index); have = false; return true; }
     if (valid) v.convert(v.buffers[b.index].data + plane.data_offset, rotate);
     if (!v.queue(b.index)) return fail("requeue failed");
     if (!valid) return fail(b.flags & V4L2_BUF_FLAG_ERROR ? "driver flagged the frame as bad" : "frame has the wrong size");
