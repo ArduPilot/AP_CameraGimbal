@@ -21,14 +21,15 @@
 #include <unistd.h>
 
 namespace {
-constexpr unsigned fps = 30;
+constexpr unsigned capture_fps = 30;
 int unsupported() { errno = ENOTSUP; return -1; }
 
 // Rockchip's controller consumes ISP statistics and submits the next frame's
 // exposure, white balance and colour parameters. Start it before STREAMON.
 class RgbIsp {
 public:
-    bool start()
+    // flip turns the image 180 degrees in the sensor, which costs nothing.
+    bool start(bool flip)
     {
         lib = dlopen("librkaiq.so", RTLD_NOW);
         if (!lib) {
@@ -42,7 +43,7 @@ public:
         auto prepare = reinterpret_cast<int (*)(void *, unsigned, unsigned, int)>(
             dlsym(lib, "rk_aiq_uapi2_sysctl_prepare"));
         auto run = reinterpret_cast<int (*)(void *)>(dlsym(lib, "rk_aiq_uapi2_sysctl_start"));
-        auto orient = reinterpret_cast<int (*)(void *, bool, bool, int)>(
+        orient = reinterpret_cast<int (*)(void *, bool, bool, int)>(
             dlsym(lib, "rk_aiq_uapi2_setMirrorFlip"));
         stop = reinterpret_cast<decltype(stop)>(dlsym(lib, "rk_aiq_uapi2_sysctl_stop"));
         deinit = reinterpret_cast<decltype(deinit)>(dlsym(lib, "rk_aiq_uapi2_sysctl_deinit"));
@@ -57,14 +58,14 @@ public:
             return false;
         }
         running = true;
-        // The SC500AI tuning profile sets CISFlip=3. The frame converter
-        // already applies the selected mount orientation for both cameras.
-        if (orient(ctx, false, false, 0)) {
-            ca_log("C13 RGB ISP could not clear the sensor mirror/flip");
+        // The SC500AI tuning profile sets CISFlip=3, so always set the orientation explicitly.
+        if (!set_flip(flip)) {
+            ca_log("C13 RGB ISP could not set the sensor mirror/flip");
             return false;
         }
         return true;
     }
+    bool set_flip(bool flip) { return orient && ctx && orient(ctx, flip, flip, 0) == 0; }
     bool apply(const ca_config &cfg)
     {
         using Setter = int (*)(void *, unsigned);
@@ -85,6 +86,7 @@ public:
     }
 private:
     void *lib{}, *ctx{};
+    int (*orient)(void *, bool, bool, int){};
     int (*stop)(void *, bool){};
     void (*deinit)(void *){};
     bool running{};
@@ -110,15 +112,15 @@ public:
     bool open()
     {
         isp.reset(new RgbIsp);
-        if (!isp->start()) {
+        if (!isp->start(rotate_image.load())) {
             isp.reset();
             ca_log("C13 continuing capture without RGB ISP tuning");
         }
         if (isp && !isp->apply(config.settings)) ca_log("C13 RGB image settings failed");
         system_started = C13Pipeline::start_media();
         unsigned thermal_id;
-        if (!system_started || ca_rtsp_open(&rtsp, config.rtsp_port, "video1", codec(0), fps) ||
-            ca_rtsp_add_video(rtsp, "video2", codec(1), fps, &thermal_id) || thermal_id != 1 ||
+        if (!system_started || ca_rtsp_open(&rtsp, config.rtsp_port, "video1", codec(0), stream_fps(0)) ||
+            ca_rtsp_add_video(rtsp, "video2", codec(1), stream_fps(1), &thermal_id) || thermal_id != 1 ||
             ca_live_video_server_open(&live, 8555)) return false;
         ca_rtsp_add_config_aliases(rtsp, &config.settings);
         if (ca_rtsp_support_proxy(rtsp, &config.settings.support) < 0)
@@ -127,7 +129,7 @@ public:
             auto &s = streams[i];
             s.pipeline.reset(new C13Pipeline);
             if (!open_pipeline(i) ||
-                ca_live_video_server_configure(live, i, widths[i], heights[i], fps, codec(i) == CA_VIDEO_H264))
+                ca_live_video_server_configure(live, i, widths[i], heights[i], stream_fps(i), codec(i) == CA_VIDEO_H264))
                 return false;
         }
         running = true;
@@ -155,26 +157,48 @@ public:
     }
     int set_recording(bool on) override
     {
-        std::lock_guard<std::mutex> lock(record_mutex);
-        if (!on) return close_recorders();
+        std::lock_guard<std::mutex> serial(recording_control);
+        if (!on) return finish_recording();
         if (streams[0].writer) return 0;
         if (!ready()) { errno = ENODATA; return -1; }
         if (ca_mkdir_p_mounted(config.record_root, 0755) < 0) return -1;
         timespec t{};
         clock_gettime(CLOCK_REALTIME, &t);
-        for (unsigned i = 0; i < 2; ++i) {
-            auto &s = streams[i];
-            char filename[96];
-            snprintf(filename, sizeof(filename), "/C13_%lld_%09ld_%s.%s",
-                     (long long)t.tv_sec, t.tv_nsec, i ? "thermal" : "rgb", ca_video_recording_extension());
-            s.path = std::string(config.record_root) + filename;
-            if (ca_mp4_open(&s.writer, s.path.c_str(), widths[i], heights[i], fps, codec(i))) {
-                close_recorders();
-                return -1;
+        // The RGB recording is the full capture size, not the live-stream size.
+        unsigned rgb_w, rgb_h;
+        {
+            std::lock_guard<std::mutex> guard(streams[0].mutex);
+            if (!streams[0].pipeline || !streams[0].pipeline->capture_size(rgb_w, rgb_h)) { errno = ENODATA; return -1; }
+        }
+        {
+            std::lock_guard<std::mutex> lock(record_mutex);
+            for (unsigned i = 0; i < 2; ++i) {
+                auto &s = streams[i];
+                char filename[96];
+                snprintf(filename, sizeof(filename), "/C13_%lld_%09ld_%s.%s",
+                         (long long)t.tv_sec, t.tv_nsec, i ? "thermal" : "rgb", ca_video_recording_extension());
+                s.path = std::string(config.record_root) + filename;
+                if (ca_mp4_open(&s.writer, s.path.c_str(), i ? widths[i] : rgb_w, i ? heights[i] : rgb_h,
+                                i ? stream_fps(i) : record_fps(), codec(i))) {
+                    close_recorders();
+                    return -1;
+                }
+                // Capture intervals vary; time samples from pts.
+                ca_mp4_use_pts_timing(s.writer);
+                s.wait_key = true;
             }
-            // Capture intervals vary; time samples from pts.
-            ca_mp4_use_pts_timing(s.writer);
-            s.wait_key = true;
+            record_error = false;
+        }
+        bool started;
+        {
+            std::lock_guard<std::mutex> guard(streams[0].mutex);
+            started = start_rgb_recorder();
+        }
+        if (!started) {
+            int saved = errno;
+            finish_recording();
+            errno = saved;
+            return -1;
         }
         recording_active = true;
         return 0;
@@ -189,7 +213,7 @@ public:
     int set_zoom(float ratio) override { return ratio == 1 ? 0 : unsupported(); }
     float zoom() const override { return 1; }
     float hfov(bool thermal) const override { return thermal ? NAN : APCAM_LENS1_FOV_H; }
-    unsigned frame_rate(bool) const override { return fps; }
+    unsigned frame_rate(bool thermal) const override { return stream_fps(thermal); }
     int set_lens(enum ca_media_lens lens) override { return lens == CA_MEDIA_LENS_WIDE ? 0 : unsupported(); }
     enum ca_media_lens lens() const override { return CA_MEDIA_LENS_WIDE; }
     int set_thermal_main(bool on) override { return on ? unsupported() : 0; }
@@ -206,6 +230,7 @@ public:
     {
         // Both C13 sensors are upside down in the normal, underslung mount.
         rotate_image = !on;
+        if (isp && !isp->set_flip(!on)) ca_log("C13 RGB orientation change failed");
         return 0;
     }
     int exposure(unsigned, ca_exposure *) override { return unsupported(); }
@@ -217,13 +242,24 @@ public:
         return -1;
     }
 private:
+    unsigned record_fps() const
+    {
+        const unsigned wanted = config.settings.record_frame_rate;
+        return wanted < 1 || wanted > capture_fps ? capture_fps : wanted;
+    }
+    // The live stream rate; the thermal stream has one encoder, so this is also its recording rate.
+    unsigned stream_fps(unsigned i) const
+    {
+        const unsigned wanted = i ? config.settings.sub_frame_rate : config.settings.main_frame_rate;
+        return wanted < 1 || wanted > capture_fps ? capture_fps : wanted;
+    }
     ca_video_codec codec(unsigned i) const
     {
         return i ? config.settings.sub_codec : config.settings.main_codec;
     }
     bool open_pipeline(unsigned i)
     {
-        return streams[i].pipeline->open(i, widths[i], heights[i], fps,
+        return streams[i].pipeline->open(i, widths[i], heights[i], stream_fps(i),
             i ? config.settings.sub_bitrate_kbps : config.settings.main_bitrate_kbps, codec(i) == CA_VIDEO_H265);
     }
     void stream(unsigned i)
@@ -232,15 +268,17 @@ private:
         std::vector<uint8_t> frame;
         while (running) {
             uint64_t pts;
-            bool key;
+            bool key, have = false;
             {
                 std::lock_guard<std::mutex> guard(s.mutex);
                 if (!s.pipeline) {
                     s.pipeline.reset(new C13Pipeline);
                     if (!open_pipeline(i))
                         s.pipeline.reset();
+                    else if (!i && recording_active && !start_rgb_recorder())
+                        record_error = true;
                 }
-                if (s.pipeline && !s.pipeline->video(frame, pts, key, rotate_image.load())) {
+                if (s.pipeline && !s.pipeline->video(frame, pts, key, have, rotate_image.load())) {
                     ca_log("C13 stream %u capture failed; reopening", i);
                     s.pipeline.reset();
                 }
@@ -256,18 +294,67 @@ private:
                 usleep(500000);
                 continue;
             }
+            if (!i && recording_failed()) {
+                ca_log("C13 recording stopped after a failure");
+                set_recording(false);
+            }
+            if (!have) continue;
             // one pose and field of view for every copy of this frame
             const ca_optics optics = ca_optics_sample(i ? CA_CAL_THERMAL : CA_CAL_WIDE, hfov(i), 0);
             ca_live_video_server_publish(live, i, frame.data(), frame.size(), pts, key, &optics);
             ca_rtsp_push_video_timed(rtsp, i, frame.data(), frame.size(), key, &optics, pts);
+            if (!i) continue; // the RGB recorder thread writes the full-size frames
             std::lock_guard<std::mutex> lock(record_mutex);
             if (key) s.wait_key = false;
             if (s.writer && !s.wait_key &&
                 ca_mp4_write_video(s.writer, frame.data(), frame.size(), pts, key, &optics) < 0) {
                 ca_log("C13 recording failed: %s", strerror(errno));
-                close_recorders();
+                record_error = true;
             }
         }
+    }
+    // The caller holds streams[0].mutex.
+    bool start_rgb_recorder()
+    {
+        if (!streams[0].pipeline) { errno = ENODATA; return false; }
+        {
+            std::lock_guard<std::mutex> lock(record_mutex);
+            streams[0].wait_key = true;
+        }
+        return streams[0].pipeline->start_recording(config.settings.record_bitrate_kbps, record_fps(),
+            codec(0) == CA_VIDEO_H265,
+            [this](const uint8_t *data, size_t size, uint64_t pts, bool key) { write_rgb_record(data, size, pts, key); });
+    }
+    // Runs on the pipeline's recorder thread.
+    void write_rgb_record(const uint8_t *data, size_t size, uint64_t pts, bool key)
+    {
+        const ca_optics optics = ca_optics_sample(CA_CAL_WIDE, hfov(false), 0);
+        std::lock_guard<std::mutex> lock(record_mutex);
+        auto &s = streams[0];
+        if (key) s.wait_key = false;
+        if (s.writer && !s.wait_key && ca_mp4_write_video(s.writer, data, size, pts, key, &optics) < 0) {
+            ca_log("C13 recording failed: %s", strerror(errno));
+            record_error = true;
+        }
+    }
+    // The caller holds recording_control. The recorder thread must stop before the
+    // files close, and without record_mutex held, because its sink takes that mutex.
+    int finish_recording()
+    {
+        {
+            std::lock_guard<std::mutex> guard(streams[0].mutex);
+            if (streams[0].pipeline) streams[0].pipeline->stop_recording();
+        }
+        std::lock_guard<std::mutex> lock(record_mutex);
+        record_error = false;
+        return close_recorders();
+    }
+    bool recording_failed()
+    {
+        if (!recording_active) return false;
+        if (record_error) return true;
+        std::lock_guard<std::mutex> guard(streams[0].mutex);
+        return streams[0].pipeline && streams[0].pipeline->recording_lost();
     }
     int close_recorders()
     {
@@ -296,6 +383,8 @@ private:
     bool system_started{};
     std::atomic<bool> running{false}, recording_active{false};
     mutable std::mutex record_mutex;
+    std::mutex recording_control;
+    std::atomic<bool> record_error{false};
     ca_live_video_server *live{};
     ca_rtsp *rtsp{};
 };
