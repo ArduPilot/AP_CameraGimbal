@@ -1,5 +1,6 @@
 #include "pipeline.h"
 #include "frame_pacer.h"
+#include "camera_app/binlog.h"
 #include "camera_app/log.h"
 #include <atomic>
 #include <cerrno>
@@ -308,7 +309,7 @@ public:
         rec_enc.close();
         if (rec_active) ca_log("C13 recording stopped: %u encoded, %u dropped", rec_encoded.load(), rec_dropped.load());
         rec_active = false; rec_lost = false;
-        rec_encoded = 0; rec_dropped = 0;
+        rec_encoded = 0; rec_dropped = 0; logged_drops = 0;
     }
 
     bool recording_lost() const { return rec_lost; }
@@ -510,6 +511,15 @@ private:
                captured/secs, stream_encoded/secs, scale_us/1000.0/live, live_encode_us/1000.0/live,
                rec_encoded.load(), rec_dropped.load(), rec_encode_us.load()/1000.0/recorded, rec_encode_max_us.load()/1000.0,
                scaler_out, r.avail_kb, r.rss_kb, r.cma_used_kb, r.cma_total_kb, r.fds, r.threads);
+        if (rec_active && ca_binlog_active()) {
+            // Per-window recorder health in the flight log (64 character limit).
+            const unsigned dropped = rec_dropped.load();
+            char text[64];
+            snprintf(text, sizeof text, "REC enc %u drop %u mean %.1f max %.1f ms", rec_window.load(),
+                     dropped - logged_drops, rec_encode_us.load()/1000.0/recorded, rec_encode_max_us.load()/1000.0);
+            ca_binlog_message(text);
+            logged_drops = dropped;
+        }
         captured = stream_encoded = 0;
         scale_us = live_encode_us = 0;
         rec_encode_us = 0; rec_encode_max_us = 0; rec_window = 0;
@@ -581,6 +591,7 @@ private:
     bool rec_quit{};
     std::atomic<bool> rec_active{false}, rec_lost{false};
     std::atomic<unsigned> rec_encoded{0}, rec_dropped{0}, rec_window{0};
+    unsigned logged_drops{0};
     std::atomic<uint64_t> rec_encode_us{0}, rec_encode_max_us{0};
     unsigned rec_failures{};
 };
