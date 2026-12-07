@@ -39,7 +39,7 @@ bool ctl(int fd, unsigned long request, void *arg)
 class Encoder {
 public:
     bool open(int id, bool jpeg, unsigned w, unsigned h, unsigned fps, unsigned kbps, bool use_hevc,
-              unsigned gop = 5, bool high_profile = false)
+              unsigned gop = 5, bool high_profile = false, bool vbr = false)
     {
         hevc = use_hevc;
         VENC_CHN_ATTR_S c{};
@@ -56,17 +56,32 @@ public:
         a.u32BufSize = (!jpeg && w*h > 1920U*1088U) ? w*h/2 : w*h*3/2;
         if (!jpeg) {
             a.u32Profile = hevc ? 0 : (high_profile ? 100 : 66);
-            c.stRcAttr.enRcMode = hevc ? VENC_RC_MODE_H265CBR : VENC_RC_MODE_H264CBR;
-            auto &rc = hevc ? c.stRcAttr.stH265Cbr : c.stRcAttr.stH264Cbr;
+            // Recording uses VBR like SkyDroid's firmware: kbps is the average, and busy
+            // scenes may burst to 1.5x instead of being squeezed to fit a fixed rate.
+            c.stRcAttr.enRcMode = vbr ? (hevc ? VENC_RC_MODE_H265VBR : VENC_RC_MODE_H264VBR)
+                                      : (hevc ? VENC_RC_MODE_H265CBR : VENC_RC_MODE_H264CBR);
             // This Rockit version rejects on-demand IDRs. The GOP bounds the time a
             // recorder or a newly connected viewer waits for a decodable frame.
-            rc.u32Gop = gop;
-            rc.u32SrcFrameRateNum = rc.fr32DstFrameRateNum = fps;
-            rc.u32SrcFrameRateDen = rc.fr32DstFrameRateDen = rc.u32StatTime = 1;
-            rc.u32BitRate = kbps;
+            if (vbr) {
+                auto &v = hevc ? c.stRcAttr.stH265Vbr : c.stRcAttr.stH264Vbr;
+                v.u32Gop = gop;
+                v.u32SrcFrameRateNum = v.fr32DstFrameRateNum = fps;
+                v.u32SrcFrameRateDen = v.fr32DstFrameRateDen = 1;
+                v.u32BitRate = kbps;
+                v.u32MaxBitRate = kbps + kbps/2;
+                v.u32MinBitRate = kbps/2;
+                v.u32StatTime = 3;
+            } else {
+                auto &rc = hevc ? c.stRcAttr.stH265Cbr : c.stRcAttr.stH264Cbr;
+                rc.u32Gop = gop;
+                rc.u32SrcFrameRateNum = rc.fr32DstFrameRateNum = fps;
+                rc.u32SrcFrameRateDen = rc.fr32DstFrameRateDen = rc.u32StatTime = 1;
+                rc.u32BitRate = kbps;
+            }
         }
         if (!sdk("CreateChn", RK_MPI_VENC_CreateChn(id, &c))) return false;
         channel = id;
+        if (vbr && !jpeg) limit_qp();
         VENC_RECV_PIC_PARAM_S r{};
         r.s32RecvPicNum = jpeg ? 1 : -1;
         receiving = sdk("StartRecvFrame", RK_MPI_VENC_StartRecvFrame(channel, &r));
@@ -109,6 +124,19 @@ public:
         receiving = false;
     }
 private:
+    // SkyDroid's recording QP range (options.cfg MIN_QP/MAX_QP). A failure leaves the SDK defaults.
+    void limit_qp()
+    {
+        VENC_RC_PARAM_S p{};
+        if (!sdk("GetRcParam", RK_MPI_VENC_GetRcParam(channel, &p))) return;
+        static_assert(sizeof(VENC_PARAM_H264_S) == sizeof(VENC_PARAM_H265_S), "H.264 and H.265 QP layouts match");
+        auto set = [](auto &q) {
+            q.u32MinQp = q.u32MinIQp = q.u32FrmMinQp = q.u32FrmMinIQp = 25;
+            q.u32MaxQp = q.u32MaxIQp = q.u32FrmMaxQp = q.u32FrmMaxIQp = 35;
+        };
+        if (hevc) set(p.stParamH265); else set(p.stParamH264);
+        sdk("SetRcParam", RK_MPI_VENC_SetRcParam(channel, &p));
+    }
     int channel{-1};
     bool hevc{}, receiving{};
 };
@@ -249,7 +277,7 @@ public:
         }
         rec_fps = fps_limit < 1 || fps_limit > 30 ? 30 : fps_limit;
         rec_pacer.set_rate(rec_fps);
-        if (!rec_enc.open(4, false, sw, sh, rec_fps, kbps, hevc, rec_fps, true)) return false;
+        if (!rec_enc.open(4, false, sw, sh, rec_fps, kbps, hevc, rec_fps, true, true)) return false;
         const Resources after = read_resources();
         ca_log("C13 recording encoder took %d kB of CMA", int(after.cma_used_kb) - int(r.cma_used_kb));
         sink = std::move(record_sink);
