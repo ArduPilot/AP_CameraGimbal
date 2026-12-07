@@ -444,6 +444,9 @@ private:
                 rec_cv.wait(g, [this] { return rec_pending >= 0 || rec_quit; });
                 if (rec_quit) return;
                 idx = unsigned(rec_pending); pts = rec_pending_pts;
+                // Free the slot now so the next frame can wait while this one encodes; the buffer
+                // stays held until release() below.
+                rec_pending = -1;
             }
             VIDEO_FRAME_INFO_S in = frame_info(idx, pts);
             bool key;
@@ -461,7 +464,6 @@ private:
                 ca_log("C13 recording encoder failed %u times in a row", rec_failures);
                 rec_lost = true;
             }
-            { std::lock_guard<std::mutex> g(rec_mutex); rec_pending = -1; }
             release(idx);
         }
     }
