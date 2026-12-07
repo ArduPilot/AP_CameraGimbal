@@ -50,7 +50,7 @@ public:
         a.enPixelFormat = RK_FMT_YUV420SP;
         a.u32MaxPicWidth = a.u32PicWidth = a.u32VirWidth = w;
         a.u32MaxPicHeight = a.u32PicHeight = h;
-        a.u32VirHeight = (h + 15U) & ~15U;
+        a.u32VirHeight = h;   // the scaler's frames are not padded to 16 rows (1080p stalled the encoder)
         a.bByFrame = RK_TRUE;
         a.u32StreamBufCnt = 2;
         // A full-size recording keyframe is far smaller than a raw frame.
