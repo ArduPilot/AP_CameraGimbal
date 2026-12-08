@@ -109,9 +109,6 @@ TARGET_LINK_FLAGS := -Wl,--wrap=fcntl,--wrap=exp,--wrap=pow
 endif
 ifeq ($(CAMERA_BACKEND),c11)
 CFLAGS += -D_FILE_OFFSET_BITS=64 -DCAMERA_APP_USE_POLL -Wno-address-of-packed-member
-# The camera's glibc 2.35 has no global __stack_chk_guard, which this toolchain's stack protector wants.
-CC += -fno-stack-protector
-CXX += -fno-stack-protector
 C11_LIBDIR ?= $(abspath ../build/c11/stubs)
 TARGET_LINK_FLAGS := -L$(C11_LIBDIR) -Wl,--allow-shlib-undefined -lhdal -lvendor_isp
 endif
