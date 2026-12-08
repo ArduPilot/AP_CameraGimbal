@@ -202,8 +202,10 @@ dates.
 
 Uploads run while the camera is recording but not while the vehicle is
 **armed**, and stop at once when it is armed, so they never compete with
-the flight (an **Upload now** that was started while disarmed is the exception: it carries on until it is done). The file being recorded is left until the recording ends, and so is
-any file changed in the last few seconds. They also wait 30 s after the camera app starts, in
+the flight (an **Upload now** that was started while disarmed is the exception: it carries on until it is done).
+Scans skip files being recorded or changed in the last few seconds. In `manual` mode, or in
+`after_disarm` before the vehicle has first been armed, the status shows how many were skipped.
+Automatic uploads wait 30 s after the camera app starts, in
 case the autopilot has not connected yet (so restarting it in flight does not
 start an upload). With no flight controller connected the vehicle counts
 as disarmed, so a camera on the bench uploads; once a flight controller has
@@ -216,9 +218,9 @@ the service or folder starts afresh. The camera also sends the GCS three short I
 messages naming the service: `Upload to Dropbox started (N files)`, `Upload to Dropbox complete` and
 `Upload to Dropbox failed` (or Google Drive); files being written (`*.part`, `*.tmp`) are skipped. Large files go
 in 4 MiB pieces and carry on from where they stopped after a lost connection. A
-failed upload is retried every minute. The camera app looks for new files every
+failed upload is retried every minute when automatic uploads are allowed. In the automatic modes the camera app looks for new files every
 `scan_minutes`, shortly after a recording ends and when the vehicle disarms. **Upload now** on the web page
-starts a scan at once, even while armed or recording. The upload runs at
+starts a scan at once, even while armed or recording. `mode` chooses whether and when scans start by themselves: `disabled` (the default), `manual` (only **Upload now**), `disarmed` (automatically whenever the vehicle is not armed) or `after_disarm` (automatically, but only after the vehicle has been armed and then disarmed since power-up). The upload runs at
 the lowest CPU and disk priority.
 
 ### Setting up the credentials
