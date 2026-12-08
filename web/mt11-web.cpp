@@ -712,6 +712,10 @@ static const struct option upload_service_options[] = {
 static const struct option upload_what_options[] = {
     {"photos", S_UPLOAD_PHOTOS}, {"recordings", S_UPLOAD_RECORDINGS}, {"both", S_UPLOAD_BOTH},
 };
+static const struct option upload_mode_options[] = {
+    {"disabled", S_UPLOAD_MODE_DISABLED}, {"manual", S_UPLOAD_MODE_MANUAL},
+    {"disarmed", S_UPLOAD_MODE_DISARMED}, {"after_disarm", S_UPLOAD_MODE_AFTER},
+};
 static const struct option upload_after_options[] = {
     {"keep", S_UPLOAD_KEEP}, {"delete", S_UPLOAD_DELETE}, {"delete_when_low", S_UPLOAD_DELETE_LOW},
 };
@@ -937,8 +941,8 @@ static const struct parameter replacement_parameters[] = {
 #if APCAM_HAVE_UPLOAD
     {"upload_service", "upload", "service", S_P_UPLOAD_SERVICE, S_H_UPLOAD_SERVICE,
      PARAM_ENUM, 0, 0, 0, upload_service_options, sizeof(upload_service_options)/sizeof(upload_service_options[0])},
-    {"upload_enable", "upload", "enable", S_P_UPLOAD_ENABLE, S_H_UPLOAD_ENABLE,
-     PARAM_ENUM, 0, 0, 0, replacement_boolean_options, 2},
+    {"upload_mode", "upload", "mode", S_P_UPLOAD_MODE, S_H_UPLOAD_MODE,
+     PARAM_ENUM, 0, 0, 0, upload_mode_options, sizeof(upload_mode_options)/sizeof(upload_mode_options[0])},
     {"upload_folder", "upload", "folder", S_P_UPLOAD_FOLDER, S_H_UPLOAD_FOLDER,
      PARAM_TEXT, 0, APCAM_UPLOAD_FOLDER_SIZE - 1, 1, NULL, 0},
     {"upload_what", "upload", "what", S_P_UPLOAD_WHAT, S_H_UPLOAD_WHAT,
@@ -1069,7 +1073,7 @@ static const char *replacement_defaults[] = {
     APCAM_CAL_LENSES(CAL_LENS)
 #undef CAL_LENS
 #if APCAM_HAVE_UPLOAD
-    "gdrive", "false", "", "both", "keep", "20", "0", "5",
+    "gdrive", "disabled", "", "both", "keep", "20", "0", "5",
 #endif
 };
 
@@ -5760,7 +5764,7 @@ static char *render_parameter_page(const char *message, bool message_is_error,
                 if (parameter_shown(parameter) && parameter_tab(parameter) == tab) {
                     append_parameter_field(&page, config, parameter, submitted);
 #if APCAM_HAVE_UPLOAD
-                    if (!strcmp(parameter->form_name, "upload_enable")) /* the row with the service and Enable comes first */
+                    if (!strcmp(parameter->form_name, "upload_mode")) /* the row with the service and the upload mode comes first */
                         append_upload_credentials(&page, upload_selected_service(config, submitted));
 #endif
                 }

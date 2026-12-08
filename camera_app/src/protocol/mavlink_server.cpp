@@ -62,6 +62,7 @@
 #include <sys/statvfs.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #define CA_MAVLINK_CLIENTS 4U
@@ -227,6 +228,9 @@ struct ca_mavlink_server {
     char upload_ca_file[256], rclone_config[256], record_root[256];
     char upload_problem[96]; /* why uploads are off for good: a path too long to hand to the uploader */
     char upload_status_path[4096], upload_status_text[512], upload_trigger_path[4100];
+    bool upload_has_armed; /* the flight controller has reported armed since power-up */
+    bool upload_armed_saved; /* ...and that is recorded in a file, so a camera-app restart remembers it */
+    uint64_t upload_armed_try_ms; /* when the file was last tried */
     uint64_t upload_status_ms, upload_trigger_ms, upload_started_ms, upload_holdoff_ms, upload_tick_ms;
 #endif
 };
@@ -3262,6 +3266,9 @@ static void process_message(struct ca_mavlink_server *server,
                       MAV_MODE_FLAG_SAFETY_ARMED) != 0U;
         server->have_vehicle_armed = true;
         server->vehicle_armed = armed;
+#if APCAM_HAVE_UPLOAD
+        if (armed) server->upload_has_armed = true; /* here, not in the upload tick, which could miss a short arming */
+#endif
         server->vehicle_heartbeat_ms = monotonic_ms();
         server->flight_mode = mavlink_msg_heartbeat_get_custom_mode(message);
         update_binlog(server, false);

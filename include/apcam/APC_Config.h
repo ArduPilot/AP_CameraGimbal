@@ -222,6 +222,10 @@ private:
         {"photos", CA_UPLOAD_WHAT_PHOTOS}, {"recordings", CA_UPLOAD_WHAT_RECORDINGS},
         {"both", CA_UPLOAD_WHAT_BOTH},
     };
+    inline static constexpr ca_config_option upload_mode_options[] = {
+        {"disabled", CA_UPLOAD_MODE_DISABLED}, {"manual", CA_UPLOAD_MODE_MANUAL},
+        {"disarmed", CA_UPLOAD_MODE_WHEN_DISARMED}, {"after_disarm", CA_UPLOAD_MODE_AFTER_DISARM},
+    };
     inline static constexpr ca_config_option upload_after_options[] = {
         {"keep", CA_UPLOAD_AFTER_KEEP}, {"delete", CA_UPLOAD_AFTER_DELETE},
         {"delete_when_low", CA_UPLOAD_AFTER_DELETE_WHEN_LOW},
@@ -506,8 +510,9 @@ private:
          sizeof(((struct ca_config *)0)->raw_record_fps), NULL, 0U, 0, 25, "RAW_RECORD_FPS"},
 #endif
 #if APCAM_HAVE_UPLOAD
-        {"upload", "enable", Kind::Bool, offsetof(struct ca_config, upload_enable),
-         sizeof(((struct ca_config *)0)->upload_enable), NULL, 0U, 0, 1, NULL},
+        {"upload", "mode", Kind::Enum, offsetof(struct ca_config, upload_mode),
+         sizeof(((struct ca_config *)0)->upload_mode), upload_mode_options,
+         sizeof(upload_mode_options) / sizeof(upload_mode_options[0]), 0, 0, NULL},
         {"upload", "service", Kind::Enum, offsetof(struct ca_config, upload_service),
          sizeof(((struct ca_config *)0)->upload_service), upload_service_options,
          sizeof(upload_service_options) / sizeof(upload_service_options[0]), 0, 0, NULL},

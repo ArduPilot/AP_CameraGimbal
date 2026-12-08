@@ -733,8 +733,12 @@ enum string_id {
     S_BUNDLE_WEB,
     S_BUNDLE_STATE,
     S_PARAMS_UPLOAD,
-    S_P_UPLOAD_ENABLE,
-    S_H_UPLOAD_ENABLE,
+    S_P_UPLOAD_MODE,
+    S_H_UPLOAD_MODE,
+    S_UPLOAD_MODE_DISABLED,
+    S_UPLOAD_MODE_MANUAL,
+    S_UPLOAD_MODE_DISARMED,
+    S_UPLOAD_MODE_AFTER,
     S_P_UPLOAD_SERVICE,
     S_H_UPLOAD_SERVICE,
     S_UPLOAD_SERVICE_GDRIVE,
@@ -1603,8 +1607,12 @@ static constexpr Translations translations = [] {
     result[S_BUNDLE_WEB] = {"Running web bundle", "运行中的网页程序包", "実行中のウェブパッケージ"};
     result[S_BUNDLE_STATE] = {"Application update", "应用程序更新", "アプリの更新"};
     result[S_PARAMS_UPLOAD] = {"Cloud Upload", "云端上传", "クラウドアップロード"};
-    result[S_P_UPLOAD_ENABLE] = {"Upload to cloud", "上传到云端", "クラウドへアップロード"};
-    result[S_H_UPLOAD_ENABLE] = {"Copies photos and recordings to your cloud storage, but not while the vehicle is armed. The file being recorded is sent after the recording ends. Needs the credentials above and a folder. Applies without restarting.", "将照片和录像复制到您的云存储，飞行器解锁时不会进行；正在录制的文件会在录像结束后上传。需要上方的凭据和文件夹。无需重启即可生效。", "写真と録画をクラウドストレージにコピーします。機体がアームされている間は実行されません。録画中のファイルは録画の終了後に送られます。上の認証情報とフォルダー名が必要です。再起動なしで反映されます。"};
+    result[S_P_UPLOAD_MODE] = {"Upload to cloud", "上传到云端", "クラウドへアップロード"};
+    result[S_H_UPLOAD_MODE] = {"Copies photos and recordings to your cloud storage. Disabled: nothing is uploaded. Manually only: only when you press Upload now. Automatically when disarmed: whenever the vehicle is not armed, including on the bench. Automatically after disarming: only once the vehicle has been armed and then disarmed since power-up. Automatic uploads do not run while the vehicle is armed. Scans skip files still being recorded or changed in the last few seconds. In Manually only mode, or before the first arming in Automatically after disarming, the status shows how many were skipped. Needs the credentials above and a folder. Applies without restarting.", "将照片和录像复制到您的云存储。已禁用：不上传。仅手动：仅在您点击“立即上传”时上传。未解锁时自动：只要飞行器未解锁就自动上传，包括在工作台上。上锁后自动：仅在上电后飞行器曾经解锁并再次上锁之后自动上传。飞行器解锁时不会自动上传。扫描会跳过正在录制或在最近几秒内有改动的文件。在仅手动模式下，或在上锁后自动模式下首次解锁前，状态会显示跳过的文件数。需要上方的凭据和文件夹。无需重启即可生效。", "写真と録画をクラウドストレージにコピーします。無効：アップロードしません。手動のみ：「今すぐアップロード」を押したときだけ。ディスアーム中は自動：機体がアームされていない間（机上でも）自動で行います。ディスアーム後に自動：電源投入後に機体が一度アームされ、再びディスアームされてから自動で行います。機体がアームされている間は自動アップロードを行いません。録画中または直近数秒以内に更新されたファイルはスキップされます。手動のみの場合、またはディスアーム後に自動の場合で初回アーム前は、スキップされたファイル数がステータスに表示されます。上の認証情報とフォルダー名が必要です。再起動なしで反映されます。"};
+    result[S_UPLOAD_MODE_DISABLED] = {"Disabled", "已禁用", "無効"};
+    result[S_UPLOAD_MODE_MANUAL] = {"Manually only", "仅手动", "手動のみ"};
+    result[S_UPLOAD_MODE_DISARMED] = {"Automatically when disarmed", "未解锁时自动", "ディスアーム中は自動"};
+    result[S_UPLOAD_MODE_AFTER] = {"Automatically after disarming", "上锁后自动", "ディスアーム後に自動"};
     result[S_P_UPLOAD_SERVICE] = {"Cloud service", "云服务", "クラウドサービス"};
     result[S_H_UPLOAD_SERVICE] = {"Where to upload: Google Drive or Dropbox. Save that service's credentials above first.", "上传目的地：Google Drive 或 Dropbox。请先在上方保存该服务的凭据。", "アップロード先: Google Drive または Dropbox。先に上でそのサービスの認証情報を保存してください。"};
     result[S_UPLOAD_SERVICE_GDRIVE] = {"Google Drive", "Google Drive", "Google Drive"};
@@ -1626,7 +1634,7 @@ static constexpr Translations translations = [] {
     result[S_P_UPLOAD_BANDWIDTH] = {"Speed limit (KiB/s)", "速度限制 (KiB/s)", "速度制限 (KiB/s)"};
     result[S_H_UPLOAD_BANDWIDTH] = {"Maximum upload speed in kibibytes per second. 0 means no limit.", "最大上传速度，单位 KiB/s。0 表示不限制。", "最大アップロード速度（KiB/s）。0 は無制限です。"};
     result[S_P_UPLOAD_SCAN] = {"Check for new files (minutes)", "检查新文件的间隔（分钟）", "新しいファイルの確認間隔（分）"};
-    result[S_H_UPLOAD_SCAN] = {"How often to look for new files while idle. Recording ending or the vehicle disarming also triggers a check.", "空闲时检查新文件的频率。录像结束或飞行器上锁时也会触发检查。", "待機中に新しいファイルを確認する間隔。録画の終了や機体のディスアームでも確認します。"};
+    result[S_H_UPLOAD_SCAN] = {"In the automatic modes, this sets how often to look for new files while idle. Recording ending or the vehicle disarming also triggers a check.", "在自动模式下，空闲时检查新文件的频率。录像结束或飞行器上锁时也会触发检查。", "自動モードでは、待機中に新しいファイルを確認する間隔を指定します。録画の終了や機体のディスアームでも確認します。"};
     result[S_UPLOAD_STATUS] = {"Upload status", "上传状态", "アップロードの状態"};
     result[S_UPLOAD_ACTIVE_SERVICE] = {"Cloud service in use: %s", "正在使用的云服务：%s", "使用中のクラウドサービス: %s"};
     result[S_UPLOAD_SETUP_GUIDE] = {"Step-by-step setup guide (opens in a new tab)", "分步设置指南（在新标签页中打开）", "手順ガイド（新しいタブで開きます）"};

@@ -446,22 +446,23 @@ static void upload_config(void)
 
     struct ca_config defaults;
     ca_config_defaults(&defaults);
-    assert(!defaults.upload_enable && defaults.upload_folder[0] == '\0');
+    assert(defaults.upload_mode == CA_UPLOAD_MODE_DISABLED && defaults.upload_folder[0] == '\0');
     assert(defaults.upload_what == CA_UPLOAD_WHAT_BOTH && defaults.upload_after == CA_UPLOAD_AFTER_KEEP);
     assert(defaults.upload_low_space_percent == 20 && defaults.upload_bandwidth_kib_s == 0 &&
            defaults.upload_scan_minutes == 5);
 
     static const struct { const char *ini; bool loads; } cases[] = {
-        {"[upload]\nenable = true\nfolder = Cam\nwhat = photos\nafter_upload = delete_when_low\n"
+        {"[upload]\nmode = after_disarm\nfolder = Cam\nwhat = photos\nafter_upload = delete_when_low\n"
          "low_space_percent = 30\nbandwidth_kib_s = 500\nscan_minutes = 10\n", true},
-        {"[upload]\nenable = false\nfolder = \"\"\nwhat = recordings\nafter_upload = delete\n", true},
+        {"[upload]\nmode = disabled\nfolder = \"\"\nwhat = recordings\nafter_upload = delete\n", true},
         {"[upload]\nfolder = gdrive:Cam\n", false},
         {"[upload]\nwhat = everything\n", false},
         {"[upload]\nafter_upload = remove\n", false},
         {"[upload]\nlow_space_percent = 0\n", false},
         {"[upload]\nlow_space_percent = 91\n", false},
         {"[upload]\nscan_minutes = 0\n", false},
-        {"[upload]\nenable = yes\n", false},
+        {"[upload]\nmode = sometimes\n", false},
+        {"[upload]\nenable = true\n", true}, /* the old key is ignored: still disabled */
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char path[] = "/tmp/camera-upload-XXXXXX";
@@ -475,12 +476,14 @@ static void upload_config(void)
         char error[256] = "";
         assert((ca_config_load(&config, path, error, sizeof(error)) == 0) == cases[i].loads);
         if (i == 0) {
-            assert(config.upload_enable && !strcmp(config.upload_folder, "Cam"));
+            assert(config.upload_mode == CA_UPLOAD_MODE_AFTER_DISARM && !strcmp(config.upload_folder, "Cam"));
             assert(config.upload_what == CA_UPLOAD_WHAT_PHOTOS && config.upload_after == CA_UPLOAD_AFTER_DELETE_WHEN_LOW);
             assert(config.upload_low_space_percent == 30 && config.upload_bandwidth_kib_s == 500 &&
                    config.upload_scan_minutes == 10);
+        } else if (i == 9) {
+            assert(config.upload_mode == CA_UPLOAD_MODE_DISABLED);
         } else if (i == 1) {
-            assert(!config.upload_enable && config.upload_folder[0] == '\0');
+            assert(config.upload_mode == CA_UPLOAD_MODE_DISABLED && config.upload_folder[0] == '\0');
             assert(config.upload_what == CA_UPLOAD_WHAT_RECORDINGS && config.upload_after == CA_UPLOAD_AFTER_DELETE);
         }
         unlink(path);

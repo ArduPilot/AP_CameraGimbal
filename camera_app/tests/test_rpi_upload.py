@@ -64,13 +64,19 @@ def finished(path):
     os.utime(path, (then, then))
 
 
-def write_config(path, enable, folder="cam", service="gdrive"):
+def heartbeat(connection, armed):
+    connection.mav.heartbeat_send(
+        mavutil.mavlink.MAV_TYPE_QUADROTOR, mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
+        mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED if armed else 0, 0, 4)
+
+
+def write_config(path, enable, folder="cam", service="gdrive", mode=None):
     # Replace the file so the camera app's change detection always sees it.
     temporary = path.with_suffix(".tmp")
     temporary.write_text(
         "[general]\ntimezone = UTC\n"
         "[mavlink]\nsystem_id = 1\n"
-        f"[upload]\nenable = {'true' if enable else 'false'}\nservice = {service}\nfolder = {folder}\nscan_minutes = 1\n",
+        f"[upload]\nmode = {mode or ('disarmed' if enable else 'disabled')}\nservice = {service}\nfolder = {folder}\nscan_minutes = 1\n",
         encoding="ascii",
     )
     os.replace(temporary, path)
@@ -188,23 +194,18 @@ def main():
                 drive.state["slow"] = True
             (temporary / "capture" / "slow1.jpg").write_bytes(b"s" * 300)
             finished(temporary / "capture" / "slow1.jpg")
-            def heartbeat(armed):
-                connection.mav.heartbeat_send(
-                    mavutil.mavlink.MAV_TYPE_QUADROTOR, mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
-                    mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED if armed else 0, 0, 4)
-
-            heartbeat(True)
+            heartbeat(connection, True)
             time.sleep(0.5)
-            heartbeat(False)
+            heartbeat(connection, False)
             wait_for("a scan after disarming", lambda: status(upload).get("state") == "running", process)
 
             # Armed: the upload is stopped, and that is not an error.
-            heartbeat(True)
+            heartbeat(connection, True)
             wait_for("stopping when armed", lambda: status(upload).get("state") == "waiting", process)
             assert status(upload)["last_error"] == "" and "cam/photos/slow1.jpg:300" not in stored()
 
             # Disarmed again runs it; then the heartbeat stops, which counts as armed.
-            heartbeat(False)
+            heartbeat(connection, False)
             wait_for("a second scan", lambda: status(upload).get("state") == "running", process)
             time.sleep(5.5)
             wait_for("stopping when the heartbeat is lost",
@@ -234,6 +235,39 @@ def main():
                 output, _ = process.communicate()
         assert "Upload folder must be blank or a folder name" in output, output
 
+        # Use a fresh ready path so the earlier run's armed note cannot unlock uploads.
+        after_disarm_ready = temporary / "after-disarm-ready"
+        after_disarm_status = pathlib.Path(str(after_disarm_ready) + ".upload")
+        mavlink_port = reserve_port()
+        write_config(config, True, mode="after_disarm")
+        process = subprocess.Popen(
+            [binary, "--backend", "rpi_libcam_caddx", "--config", str(config)],
+            env=dict(env, CAMERA_APP_READY_PATH=str(after_disarm_ready),
+                     CAMERA_APP_MAVLINK_TCP_PORT=str(mavlink_port), CAMERA_APP_UPLOAD_HOLDOFF_MS="0"),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            wait_for("ready in after_disarm mode", after_disarm_ready.exists, process)
+            connection = mavutil.mavlink_connection(
+                f"tcp:127.0.0.1:{mavlink_port}", source_system=1, source_component=1)
+            try:
+                heartbeat(connection, False)
+                wait_for("waiting for the first arming",
+                         lambda: status(after_disarm_status).get("state") == "waiting", process)
+                time.sleep(1.0)
+                waiting = status(after_disarm_status)
+                assert waiting.get("state") == "waiting" and waiting.get("last_success") == "0", waiting
+
+                heartbeat(connection, True)
+                heartbeat(connection, False)
+                wait_for("a successful scan after the first disarming",
+                         lambda: status(after_disarm_status).get("last_success", "0") != "0", process)
+            finally:
+                connection.close()
+        finally:
+            process.terminate()
+            process.communicate(timeout=5)
+
         # A capture root too long for the uploader turns uploads off, with the reason in
         # their status, instead of being truncated into a path that could name another
         # directory, and the camera app still starts.
@@ -260,12 +294,19 @@ def main():
         dropbox_directory.mkdir()
         dropbox_server, dropbox_cert = drive.start_server(str(dropbox_directory), dropbox.Handler)
         (temporary / "rclone.conf").write_text(CREDENTIALS + DROPBOX_CREDENTIALS, encoding="ascii")
-        write_config(config, True, service="dropbox")
+        # The armed note from the first run survives a restart, but a disarmed heartbeat is still required.
+        have_boot_id = os.path.exists("/proc/sys/kernel/random/boot_id")
+        if have_boot_id:
+            assert pathlib.Path(str(upload) + ".armed").exists(), "the armed note was not saved"
+            write_config(config, True, service="dropbox", mode="after_disarm")
+        else:
+            write_config(config, True, service="dropbox")
         env["CAMERA_APP_CAPTURE_ROOT"] = str(temporary / "capture")
         env["CAMERA_APP_UPLOAD_CA_FILE"] = dropbox_cert
         env["CAMERA_APP_UPLOAD_TEST_ENDPOINT"] = f"localhost:{dropbox_server.server_address[1]}"
         env["CAMERA_APP_UPLOAD_HOLDOFF_MS"] = "1000"
-        env["CAMERA_APP_MAVLINK_TCP_PORT"] = str(reserve_port())
+        mavlink_port = reserve_port()
+        env["CAMERA_APP_MAVLINK_TCP_PORT"] = str(mavlink_port)
         ready.unlink(missing_ok=True)
         process = subprocess.Popen(
             [binary, "--backend", "rpi_libcam_caddx", "--config", str(config)],
@@ -273,9 +314,29 @@ def main():
         )
         try:
             wait_for("ready for Dropbox", ready.exists, process)
-            done = wait_for("the Dropbox scan",
-                            lambda: status(upload).get("state") == "waiting" and
-                            status(upload).get("last_success", "0") != "0" and status(upload), process, timeout=30.0)
+            if have_boot_id:
+                wait_for("waiting for a heartbeat", lambda: status(upload).get("state") == "waiting", process)
+                time.sleep(2.0)  # Past the start-up hold-off and the status file update interval.
+                waiting = status(upload)
+                assert waiting.get("state") == "waiting" and waiting.get("last_success") == "0", waiting
+                assert not stored_dropbox(), stored_dropbox()
+            connection = mavutil.mavlink_connection(
+                f"tcp:127.0.0.1:{mavlink_port}", source_system=1, source_component=1)
+            try:
+                next_heartbeat = time.monotonic()
+
+                def dropbox_scan_done():
+                    nonlocal next_heartbeat
+                    now = time.monotonic()
+                    if now >= next_heartbeat:
+                        heartbeat(connection, False)
+                        next_heartbeat = now + 1.0
+                    current = status(upload)
+                    return current.get("state") == "waiting" and current.get("last_success", "0") != "0" and current
+
+                done = wait_for("the Dropbox scan", dropbox_scan_done, process, timeout=30.0)
+            finally:
+                connection.close()
             assert done["files_done"] == "5" and done["last_error"] == "" and done["service"] == "dropbox", done
             assert stored_dropbox() == ["/cam/photos/a.jpg:1000", "/cam/photos/b.jpg:500", "/cam/photos/new.jpg:200",
                                         "/cam/photos/slow1.jpg:300", "/cam/recordings/c.mp4:3000"], stored_dropbox()
@@ -284,7 +345,7 @@ def main():
             process.communicate(timeout=5)
         dropbox_server.shutdown()
         server.shutdown()
-    print("PASS RPi upload: startup scan, status file, stop when armed or heartbeat lost, live settings,\n"
+    print("PASS RPi upload: startup scan, status file, stop when armed or heartbeat lost, live settings, after_disarm,\n"
           "     media roots too long to upload turn uploads off, Dropbox as the service")
 
 

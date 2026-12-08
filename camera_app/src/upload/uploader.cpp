@@ -53,6 +53,7 @@ struct ca_uploader {
     unsigned job_count, job_index;
     uint64_t next_scan, retry_at;
     bool blocked;
+    bool has_armed;             /* the vehicle has been armed since power-up */
     bool forced;                /* "Upload now": the scan it asks for runs even while armed */
     bool recording;             /* the camera is recording... */
     bool was_recording;
@@ -239,6 +240,14 @@ static void reset_counts(struct ca_uploader *u)
     u->job_files = u->job_files_total = 0;
 }
 
+/* Whether a failed scan is retried by itself once the vehicle allows it (not in manual, nor in "after disarming"
+ * before the vehicle has been armed): otherwise only another "Upload now" starts one. */
+static bool retries_by_itself(const struct ca_uploader *u)
+{
+    return u->settings.auto_upload == CA_UPLOAD_SCAN_WHEN_DISARMED ||
+           (u->settings.auto_upload == CA_UPLOAD_SCAN_AFTER_DISARM && u->has_armed);
+}
+
 static void fail_run(struct ca_uploader *u, uint64_t now, const char *error)
 {
     if (u->series_open && !u->failed_announced) {
@@ -250,6 +259,17 @@ static void fail_run(struct ca_uploader *u, uint64_t now, const char *error)
     u->retry_at = now + RETRY_MS;
     reset_counts(u);
     update_progress(u);
+    if (!retries_by_itself(u)) {
+        /* Nothing retries by itself, so do not say so; another "Upload now" tries again, as a new request: its
+         * start and failure are announced again. */
+        u->series_open = false;
+        u->failed_announced = false;
+        u->next_scan = now + (u->settings.scan_minutes ? u->settings.scan_minutes : 1U) * 60000ULL; /* not this tick */
+        u->status.state = CA_UPLOAD_WAITING;
+        u->blocked = true; /* so a switch to an automatic mode starts a scan at once */
+        ca_log("upload: %s", error);
+        return;
+    }
     u->status.state = CA_UPLOAD_BACKOFF;
     ca_log("upload: %s; retrying in %u s", error, RETRY_MS / 1000U);
 }
@@ -745,6 +765,11 @@ static void complete_scan(struct ca_uploader *u, uint64_t now)
                  u->scan_unfinished);
     }
     u->scan_unfinished = 0;
+    if ((u->scan_recent || u->scan_active) && !retries_by_itself(u)) {
+        const size_t used = strlen(u->status.last_error);
+        snprintf(u->status.last_error + used, sizeof(u->status.last_error) - used,
+                 "%s%u file(s) skipped (still being written)", used ? "; " : "", u->scan_recent + u->scan_active);
+    }
     u->forced = false;
     u->next_scan = now + (uint64_t)minutes * 60000U;
     /* Files left because they had just changed, or because they were being recorded to, are looked at again
@@ -920,6 +945,11 @@ void ca_uploader_configure(struct ca_uploader *u, const struct ca_upload_setting
     sync_service(u);
 }
 
+void ca_uploader_set_has_armed(struct ca_uploader *u, bool has_armed)
+{
+    if (u) u->has_armed = has_armed;
+}
+
 void ca_uploader_set_recording(struct ca_uploader *u, bool recording, const char *const *files, unsigned count)
 {
     if (!u) return;
@@ -945,8 +975,12 @@ void ca_uploader_periodic(struct ca_uploader *u, uint64_t now, bool armed)
      * ended has a file to send, which is looked for soon (the file has just been closed). */
     if (u->was_recording && !u->recording && u->next_scan > now + RECENT_RETRY_MS) u->next_scan = now + RECENT_RETRY_MS;
     u->was_recording = u->recording;
-    /* "Upload now" runs even while armed; being armed otherwise stops uploads. */
-    const bool allowed = !armed || u->forced;
+    /* "Upload now" runs even while armed; being armed otherwise stops uploads. Which uploads start by themselves
+     * is a setting. */
+    bool automatic = !armed;
+    if (u->settings.auto_upload == CA_UPLOAD_SCAN_NEVER) automatic = false;
+    else if (u->settings.auto_upload == CA_UPLOAD_SCAN_AFTER_DISARM) automatic = automatic && u->has_armed;
+    const bool allowed = automatic || u->forced;
     if (u->blocked && allowed) u->next_scan = now; /* disarmed: look for new files */
     u->blocked = !allowed;
 
@@ -956,6 +990,7 @@ void ca_uploader_periodic(struct ca_uploader *u, uint64_t now, bool armed)
         snprintf(reason, sizeof(reason), "No %s credentials saved", service_label(u->settings.service));
         usable = false;
     }
+    if (!usable) u->forced = false; /* "Upload now" does not outlive turning uploads off, even while the worker stops */
     if (u->running) {
         service_job(u, now, !usable || !allowed, usable && allowed);
         if (u->running) return;
@@ -964,20 +999,37 @@ void ca_uploader_periodic(struct ca_uploader *u, uint64_t now, bool armed)
         set_disabled(u, reason);
         return;
     }
+    /* Nothing starts a retry but another "Upload now", so do not promise one (the error stays shown). */
+    if (!allowed && !retries_by_itself(u)) {
+        u->series_open = false; /* a stopped batch is not resumed: the next click starts a new one */
+        u->failed_announced = false;
+        if (u->status.state == CA_UPLOAD_BACKOFF) {
+            u->status.state = CA_UPLOAD_WAITING;
+            u->next_scan = now;
+        }
+    }
     if (u->status.state == CA_UPLOAD_DISABLED) {
         u->status.reason[0] = '\0';
         u->status.state = CA_UPLOAD_WAITING;
         u->next_scan = now;
     }
-    if (!allowed) return;
     /* Certificates have dates, so nothing can be sent before the clock is set. */
     const bool clock_ok = ca_https_clock_plausible();
-    if (!clock_ok && u->status.state == CA_UPLOAD_WAITING) {
-        u->forced = false; /* "Upload now" was for now: it must not start a scan later, perhaps while armed */
-        set_text(u->status.reason, sizeof(u->status.reason), "Waiting for the clock to be set");
+    if (clock_ok && u->status.state == CA_UPLOAD_WAITING) u->status.reason[0] = '\0';
+    if (!allowed) return;
+    if (!clock_ok && u->status.state == CA_UPLOAD_BACKOFF) {
+        u->forced = false; /* retried once the clock is set, not before: and a click now is not kept for later */
         return;
     }
-    if (clock_ok && u->status.state == CA_UPLOAD_WAITING) u->status.reason[0] = '\0';
+    if (!clock_ok && u->status.state == CA_UPLOAD_WAITING) {
+        /* "Upload now" was for now: it must not start a scan later, perhaps while armed. If it was the only thing
+         * that could start one (manual), say so rather than wait for a scan that will not come. */
+        const bool asked = u->forced && !automatic;
+        u->forced = false;
+        set_text(u->status.reason, sizeof(u->status.reason),
+                 asked ? "The clock is not set: press Upload now again once it is" : "Waiting for the clock to be set");
+        return;
+    }
     if ((u->status.state == CA_UPLOAD_WAITING && now >= u->next_scan) ||
         (u->status.state == CA_UPLOAD_BACKOFF && now >= u->retry_at))
         start_scan(u, now);

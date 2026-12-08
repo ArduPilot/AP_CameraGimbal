@@ -175,7 +175,7 @@ try:
 
     # Cloud upload: its own tab, saved like the other parameters, remote checked.
     page, values = parameters()
-    names = ("upload_enable", "upload_service", "upload_folder", "upload_what", "upload_after",
+    names = ("upload_mode", "upload_service", "upload_folder", "upload_what", "upload_after",
              "upload_low_space", "upload_bandwidth", "upload_scan")
     for name in names:
         assert name in values, name
@@ -183,20 +183,23 @@ try:
     # The status comes first in the tab, then the credentials, then the settings.
     # The status comes first, then Cloud service (left) and Upload to cloud (right), then the
     # credentials for the selected service, then the rest.
-    assert page.index("id=upload-status") < page.index('name="upload_service"') < page.index('name="upload_enable"')
-    assert page.index('name="upload_enable"') < page.index("id=google-sign-in>") < page.index('name="upload_folder"')
+    assert page.index("id=upload-status") < page.index('name="upload_service"') < page.index('name="upload_mode"')
+    assert page.index('name="upload_mode"') < page.index("id=google-sign-in>") < page.index('name="upload_folder"')
     # Upload now is a button for a form outside the parameters form (forms cannot be nested).
     assert "<button type=submit form=upload-now" in page
     assert page.index("<form id=upload-now") < page.index("<form method=post action=/parameters>") < page.index("form=upload-now")
     assert ">What to upload<" in page
     assert "client_id" not in values and "token" not in values  # in the credentials form
-    values.update(upload_enable="true", upload_service="dropbox", upload_folder="AP Cam", upload_what="photos",
+    for label in (">Disabled<", ">Manually only<", ">Automatically when disarmed<", ">Automatically after disarming<"):
+        assert label in page, label
+    assert 'name="upload_enable"' not in page and 'name="upload_auto"' not in page
+    values.update(upload_mode="after_disarm", upload_service="dropbox", upload_folder="AP Cam", upload_what="photos",
                   upload_after="delete_when_low", upload_low_space="30", upload_bandwidth="500",
                   upload_scan="10")
     status, body = save(values)
     assert status in (200, 303), (status, body[:500])
     saved = camera_ini.read_text(encoding="utf-8")
-    for pattern in (r'^enable = true$', r'^service = dropbox$', r'^folder = "?AP Cam"?$', r'^what = photos$',
+    for pattern in (r'^mode = after_disarm$', r'^service = dropbox$', r'^folder = "?AP Cam"?$', r'^what = photos$',
                     r'^after_upload = delete_when_low$', r'^low_space_percent = 30$',
                     r'^bandwidth_kib_s = 500$', r'^scan_minutes = 10$'):
         assert re.search(pattern, saved, re.M), (pattern, saved)

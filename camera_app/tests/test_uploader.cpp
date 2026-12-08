@@ -627,6 +627,147 @@ static void scan_now_overrides_armed(void)
     ca_uploader_destroy(u);
 }
 
+/* Auto upload: "never" starts nothing by itself but "Upload now" works; "after disarming" waits until the vehicle has
+ * been armed and then disarmed. */
+static void auto_upload_modes(void)
+{
+    struct ca_upload_settings settings = good_settings();
+    settings.auto_upload = CA_UPLOAD_SCAN_NEVER;
+    struct ca_uploader *u = start(settings, MODE_OK);
+    uint64_t now = 1000;
+    for (int i = 0; i < 20; i++) {
+        ca_uploader_periodic(u, now, false); /* disarmed, but never */
+        usleep(2000);
+    }
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING && g_creates == 0);
+    ca_uploader_scan_now(u, now);
+    wait_for(u, CA_UPLOAD_WAITING, now); /* it runs, and ends */
+    assert(g_creates == 2 && ca_uploader_status(u)->last_success != 0);
+    ca_uploader_periodic(u, now + 600000, false); /* the next one is not started by itself */
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING && g_creates == 2);
+    ca_uploader_destroy(u);
+
+    settings.auto_upload = CA_UPLOAD_SCAN_AFTER_DISARM;
+    u = start(settings, MODE_OK);
+    for (int i = 0; i < 20; i++) {
+        ca_uploader_periodic(u, now, false); /* never armed: a bench camera does not upload */
+        usleep(2000);
+    }
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING && g_creates == 0);
+    ca_uploader_set_has_armed(u, true);
+    ca_uploader_periodic(u, now, true); /* armed */
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING && g_creates == 0);
+    wait_for(u, CA_UPLOAD_WAITING, now); /* disarmed after having been armed: it uploads at once */
+    assert(g_creates == 2 && ca_uploader_status(u)->last_success != 0);
+    ca_uploader_destroy(u);
+}
+
+/* Manual: a failed scan is not retried by itself, and "Upload now" does not outlive turning uploads off. */
+static void manual_mode_failure_and_disable(void)
+{
+    struct ca_upload_settings settings = good_settings();
+    settings.auto_upload = CA_UPLOAD_SCAN_NEVER;
+    struct ca_uploader *u = start(settings, MODE_FAIL);
+    uint64_t now = 1000;
+    ca_uploader_periodic(u, now, false);
+    ca_uploader_scan_now(u, now);
+    for (int i = 0; i < 2000 && (ca_uploader_status(u)->last_error[0] == '\0' || ca_uploader_status(u)->state != CA_UPLOAD_WAITING); i++) {
+        ca_uploader_periodic(u, now, false); /* the scan fails */
+        usleep(5000);
+    }
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING); /* not "will try again" */
+    assert(g_creates == 1); /* one click, one scan: the failure did not start another in the same tick */
+    const unsigned after_click = g_creates;
+    ca_uploader_periodic(u, now, true); /* the failure must not start another scan, armed or not */
+    ca_uploader_periodic(u, now, false);
+    assert(g_creates == after_click);
+    g_mode = MODE_OK;
+    now += 61000; /* the retry delay is a minute */
+    const unsigned failed_creates = g_creates;
+    for (int i = 0; i < 20; i++) {
+        ca_uploader_periodic(u, now, false);
+        usleep(2000);
+    }
+    /* No retry by itself in manual: it waits for another click, and the error stays shown. */
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING && g_creates == failed_creates);
+    assert(ca_uploader_status(u)->last_error[0] != '\0' && ca_uploader_status(u)->last_success == 0);
+    ca_uploader_scan_now(u, now);
+    wait_for(u, CA_UPLOAD_WAITING, now); /* the click is tried, and done */
+    assert(ca_uploader_status(u)->last_success != 0);
+    ca_uploader_destroy(u);
+
+    u = start(settings, MODE_STUBBORN);
+    now = 1000;
+    ca_uploader_periodic(u, now, false);
+    ca_uploader_scan_now(u, now);
+    wait_for_put(u, now);
+    struct ca_upload_settings off = settings;
+    off.enable = false;
+    ca_uploader_configure(u, &off);
+    ca_uploader_periodic(u, now + 100, false);
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_STOPPING);
+    ca_uploader_configure(u, &settings); /* turned back on before the worker has stopped */
+    g_mode = MODE_OK;
+    const unsigned creates = g_creates;
+    for (int i = 0; i < 200; i++) {
+        ca_uploader_periodic(u, now + 200, false);
+        usleep(5000);
+    }
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING && g_creates == creates); /* the old click is gone */
+    ca_uploader_destroy(u);
+}
+
+/* After disarming, before the vehicle has been armed: a failed "Upload now" is not retried by itself, and is
+ * announced again on the next click. */
+static void failed_click_before_the_first_flight(void)
+{
+    struct ca_upload_settings settings = good_settings();
+    settings.auto_upload = CA_UPLOAD_SCAN_AFTER_DISARM;
+    struct ca_uploader *u = start(settings, MODE_FAIL);
+    uint64_t now = 1000;
+    ca_uploader_periodic(u, now, false);
+    ca_uploader_scan_now(u, now);
+    for (int i = 0; i < 2000 && (ca_uploader_status(u)->last_error[0] == '\0' || ca_uploader_status(u)->state != CA_UPLOAD_WAITING); i++) {
+        ca_uploader_periodic(u, now, false);
+        usleep(5000);
+    }
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_WAITING && ca_uploader_status(u)->last_error[0] != '\0');
+    assert(events() == "S3,F"); /* not "will try again": it cannot, yet */
+    /* The next click is a new request: announced again, and failing again. */
+    ca_uploader_scan_now(u, now);
+    for (int i = 0; i < 2000 && g_events.size() < 4; i++) {
+        ca_uploader_periodic(u, now, false);
+        usleep(5000);
+    }
+    assert(events() == "S3,F,S3,F");
+    /* After a flight a failure is retried by itself. */
+    ca_uploader_set_has_armed(u, true);
+    ca_uploader_scan_now(u, now);
+    wait_for(u, CA_UPLOAD_BACKOFF, now);
+    ca_uploader_destroy(u);
+}
+
+/* Switching to manual during an upload stops it; the next click is a new request, announced again. */
+static void switching_to_manual_closes_the_batch(void)
+{
+    struct ca_uploader *u = start(good_settings(), MODE_SLOW);
+    uint64_t now = 1000;
+    ca_uploader_periodic(u, now, false);
+    wait_for_put(u, now);
+    struct ca_upload_settings manual = good_settings();
+    manual.auto_upload = CA_UPLOAD_SCAN_NEVER;
+    ca_uploader_configure(u, &manual);
+    wait_for(u, CA_UPLOAD_WAITING, now);
+    ca_uploader_scan_now(u, now);
+    g_release = true;
+    for (int i = 0; i < 2000 && !has(events(), "C"); i++) {
+        ca_uploader_periodic(u, now, false);
+        usleep(5000);
+    }
+    assert(has(events(), "S3,S3")); /* announced again, not carried on silently */
+    ca_uploader_destroy(u);
+}
+
 static void gate(void)
 {
     struct ca_uploader *u = start(good_settings(), MODE_OK);
@@ -876,6 +1017,31 @@ static void skips_a_file_changed_just_now(void)
     ca_uploader_destroy(u);
 }
 
+static void scans_report_skipped_files_without_automatic_retries(void)
+{
+    for (const auto mode : {CA_UPLOAD_SCAN_NEVER, CA_UPLOAD_SCAN_WHEN_DISARMED}) {
+        for (const bool recording : {false, true}) {
+            struct ca_upload_settings settings = good_settings();
+            settings.auto_upload = mode;
+            struct ca_uploader *u = start(settings, MODE_OK);
+            if (recording)
+                record_to(u, {"record/c.mp4"});
+            else
+                write_file_now("record/recent.mp4", 100);
+
+            const uint64_t now = 1000;
+            ca_uploader_periodic(u, now, true);
+            ca_uploader_scan_now(u, now);
+            wait_for(u, CA_UPLOAD_WAITING, now, true);
+            const struct ca_upload_status *status = ca_uploader_status(u);
+            const char *warning = mode == CA_UPLOAD_SCAN_NEVER ? "1 file(s) skipped (still being written)" : "";
+            assert(status->last_success != 0 && strcmp(status->last_error, warning) == 0);
+            assert(puts_sorted().size() == (recording ? 2U : 3U));
+            ca_uploader_destroy(u);
+        }
+    }
+}
+
 /* A worker that is slow to notice the stop keeps the state at STOPPING, and the
  * gate reopening meanwhile does not cancel the stop. */
 static void waits_for_a_slow_stop(void)
@@ -1043,7 +1209,8 @@ static void warns_about_old_unfinished_files(void)
     assert(ca_uploader_status(u)->last_error[0] == '\0'); /* the 60 s old capture/c.part is not old enough */
     ca_uploader_destroy(u);
 
-    u = start(good_settings(), MODE_OK);
+    u = start(good_settings(), MODE_REJECT_ONE);
+    write_file("capture/bad.jpg", 700);
     write_file("capture/old.part", 10);
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
@@ -1052,7 +1219,9 @@ static void warns_about_old_unfinished_files(void)
     ca_uploader_periodic(u, 1000, false);
     wait_for(u, CA_UPLOAD_WAITING, 1000);
     assert(ca_uploader_status(u)->last_success != 0);
-    assert(has(ca_uploader_status(u)->last_error, "1 unfinished file(s)") && has(ca_uploader_status(u)->last_error, "delete them"));
+    const char *error = ca_uploader_status(u)->last_error;
+    assert(has(error, "1 file(s) could not be uploaded: cannot read bad.jpg"));
+    assert(has(error, "1 unfinished file(s)") && has(error, "delete them"));
     const std::vector<std::string> sent = puts_sorted();
     assert(std::find(sent.begin(), sent.end(), "photos|old.part") == sent.end()); /* never sent */
     ca_uploader_destroy(u);
@@ -1300,6 +1469,10 @@ int main(void)
     remembers_per_account();
     scan_now();
     gate();
+    auto_upload_modes();
+    manual_mode_failure_and_disable();
+    failed_click_before_the_first_flight();
+    switching_to_manual_closes_the_batch();
     stops_when_armed();
     recording_does_not_stop_it();
     skips_the_file_being_recorded();
@@ -1311,6 +1484,7 @@ int main(void)
     a_file_that_cannot_be_sent_is_announced_once();
     a_new_service_starts_a_new_series();
     skips_a_file_changed_just_now();
+    scans_report_skipped_files_without_automatic_retries();
     scan_now_overrides_armed();
     service_named_is_the_running_one();
     one_scan_one_service();

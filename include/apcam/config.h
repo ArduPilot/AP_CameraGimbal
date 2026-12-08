@@ -242,6 +242,14 @@ enum ca_upload_after_mode {
     CA_UPLOAD_AFTER_DELETE_WHEN_LOW = 2,
 };
 
+/* [upload] mode: whether uploads happen, and when they start by themselves. */
+enum ca_upload_mode {
+    CA_UPLOAD_MODE_DISABLED = 0,      /* nothing is uploaded */
+    CA_UPLOAD_MODE_MANUAL = 1,        /* only when "Upload now" is pressed */
+    CA_UPLOAD_MODE_WHEN_DISARMED = 2, /* automatically whenever the vehicle is not armed (also on the bench) */
+    CA_UPLOAD_MODE_AFTER_DISARM = 3,  /* automatically, but only once the vehicle has been armed and then disarmed since power-up */
+};
+
 struct ca_config {
     struct ca_lens_calibration calibration[CA_CAL_NONE];
     struct ca_survey_config survey;
@@ -313,7 +321,7 @@ struct ca_config {
     unsigned mavlink_tcp_port;
     unsigned mavlink_udp_port;
     /* Cloud upload on targets with APCAM_HAVE_UPLOAD. Size: APCAM_UPLOAD_FOLDER_SIZE. */
-    bool upload_enable;
+    enum ca_upload_mode upload_mode;
     enum ca_upload_service upload_service;
     char upload_folder[150]; /* = APCAM_UPLOAD_FOLDER_SIZE */
     enum ca_upload_what upload_what;

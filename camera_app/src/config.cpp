@@ -119,6 +119,7 @@ void ca_config_defaults(struct ca_config *config)
     strcpy(config->network.interface, APCAM_DEFAULT_NETWORK_INTERFACE);
     config->upload_service = CA_UPLOAD_SERVICE_GDRIVE;
     config->upload_what = CA_UPLOAD_WHAT_BOTH;
+    config->upload_mode = CA_UPLOAD_MODE_DISABLED;
     config->upload_after = CA_UPLOAD_AFTER_KEEP;
     config->upload_low_space_percent = 20;
     config->upload_scan_minutes = 5;
