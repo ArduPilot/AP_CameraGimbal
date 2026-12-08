@@ -113,7 +113,7 @@ step 5.
 6. Choose **What to upload** and **After uploading**. Leave **After uploading** on
    *keep* the first time, so nothing on the camera is deleted until you have
    checked the files arrived.
-7. Set **Upload to cloud** to **Enabled**.
+7. Set **Upload to cloud** to **Manually only** (or one of the automatic choices).
 8. **Click Save settings** at the bottom of the page. Signing in stores only the
    key. Cloud service, Folder and Upload to cloud are saved by **Save settings**.
 9. Click **Upload now**.
@@ -121,9 +121,10 @@ step 5.
 **Messages to your ground station.** The camera also sends short text messages to
 the GCS, at INFO severity: **Upload to Dropbox started (N files)** (or "Google Drive") when there are files
 to upload, **Upload to Dropbox complete** when they are all done, and **Upload to
-Dropbox failed** if it cannot upload (it keeps retrying, and says "complete" when it
-succeeds). It
-says nothing when there is nothing new to upload.
+Dropbox failed** if the scan fails. The camera retries when automatic uploads are
+allowed. With **Manually only**, or before the first arming in **Automatically after
+disarming**, click **Upload now** again to retry. The camera says nothing when there
+is nothing new to upload.
 
 **It remembers what it has uploaded.** Once a file is uploaded and checked, the camera
 remembers it (by name, size and modification time), so the next check looks only at new
@@ -131,9 +132,20 @@ or changed files and finishes at once, with no network use.
 
 At the top of the tab the camera shows which cloud service it is using
 ("Cloud service in use: …") and what it is doing. It uploads while the camera is
-recording, but not while the vehicle is **armed**. The file being recorded is
-sent after the recording ends. **Upload now** starts at once, even while armed
-or recording. It also waits until the camera's clock has been set.
+recording, but automatic uploads do not run while the vehicle is **armed**.
+**Upload now** starts at once, even while armed or recording.
+Nothing uploads until the camera's clock has been set. If the status asks you to
+press **Upload now** again, do so once the clock is set.
+
+**Upload to cloud** chooses whether and when uploads happen:
+
+- **Disabled** (the default): nothing is uploaded.
+- **Manually only**: files upload only when you click **Upload now**.
+- **Automatically when disarmed**: whenever the vehicle is not armed, including
+  a camera on the bench.
+- **Automatically after disarming**: only once the vehicle has been armed and
+  then disarmed since the camera powered up, so a camera that has not flown does
+  not upload.
 
 **Where the files go**
 
@@ -166,7 +178,7 @@ The camera shows the reason after **Last error** on the Cloud Upload tab.
 | I cannot find the files in Dropbox | Look in **Apps**, then **APCameraGimbal**. They are not in the top level of your Dropbox. |
 | I deleted the files in my Drive or Dropbox and they do not come back | The camera remembers what it uploaded and only sends new or changed files. To send everything again, change the **Folder** name (a new folder starts afresh), or delete the file `/etc/ap_cameragimbal/upload-cache-<service>.txt` on the camera. |
 | Nothing uploads while the vehicle is armed | That is by design. Uploads wait until the vehicle has disarmed. **Upload now** works even while armed. |
-| The recording in progress is not in the cloud | The file being recorded is sent when the recording ends. |
+| The recording in progress is not in the cloud | Scans skip files being recorded or changed in the last few seconds. Automatic uploads pick up recordings after they end. With **Manually only**, or before the first arming in **Automatically after disarming**, the status shows how many files were skipped. |
 | The status says *N file(s) could not be uploaded* | A file that cannot be read, or whose name or path the service cannot take, is skipped, and the others are still sent. The camera's log says which file. |
 | The status says *N unfinished file(s) (\*.part, \*.tmp) left in the folders* | Files being written are not sent. Ones that have not changed for ten minutes were left behind by a crash or a power cut. They are not sent and not deleted; delete them yourself (the camera's log says where they are). |
 
