@@ -9,6 +9,8 @@ The first command writes `build/c11/my-build/update.zip`. The release publisher 
 
 The camera app links against stand-in `libhdal.so` and `libvendor_isp.so` generated from `tools/c11_vendor_symbols.txt` (the camera supplies the real libraries), so no vendor libraries are needed to build. `make c11` runs `tools/fetch_c11_vendor.py`, which downloads SkyDroid's published 0.3.8 `update.zip` (`http://file.skydroid.xin/camera/c11/0_3_8/update.zip`, the address the SkyDroid Device Helper uses), checks it against a pinned SHA-256 and extracts `appfs.jffs2.nor.bin.raw` into `build/c11/vendor/`. The stock 0.3.6 appfs also works; pass `C11_APPFS` to use another copy. A new vendor function the app starts to use must be added to `tools/c11_vendor_symbols.txt`, or linking fails.
 
+A microSD install of a default package moves a 0.3.6 camera to 0.3.8's `sky_ipc`, daemon and `options.cfg`, and to the non-HDR IMX415 tuning, because the appfs image comes from 0.3.8. Web updates do not change those files.
+
 ## Zoom and mounting
 
 Live video and MP4 recording support 1×–8× digital zoom through MAVLink or the zoom slider on the web Live page. Firmware reports the actual horizontal enlargement after rounding to a stock crop step. Full-resolution JPEGs keep the wide view.
