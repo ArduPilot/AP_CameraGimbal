@@ -20,6 +20,13 @@ enum ca_upload_state {
     CA_UPLOAD_BACKOFF   /* the last run failed; waiting before retrying */
 };
 
+/* When a scan starts by itself. "Upload now" (ca_uploader_scan_now) starts one in every mode. */
+enum ca_upload_auto {
+    CA_UPLOAD_SCAN_WHEN_DISARMED, /* whenever the vehicle is not armed */
+    CA_UPLOAD_SCAN_NEVER,           /* never */
+    CA_UPLOAD_SCAN_AFTER_DISARM   /* only after the vehicle has been armed and then disarmed (see ca_uploader_set_has_armed) */
+};
+
 enum ca_upload_after { CA_UPLOAD_KEEP, CA_UPLOAD_DELETE, CA_UPLOAD_DELETE_WHEN_LOW };
 
 #define CA_UPLOAD_PHOTOS 1U
@@ -45,6 +52,7 @@ struct ca_upload_settings {
     char capture_root[256]; /* photos, sent to <remote>/photos */
     char record_root[256];  /* recordings, sent to <remote>/recordings */
     unsigned what;          /* CA_UPLOAD_PHOTOS | CA_UPLOAD_RECORDINGS */
+    enum ca_upload_auto auto_upload;
     enum ca_upload_after after_upload;
     unsigned low_space_percent; /* DELETE_WHEN_LOW: a scan that starts below this free space deletes what it uploads */
     unsigned bandwidth_kib_s;   /* KiB/s; 0 = unlimited */
@@ -70,6 +78,9 @@ void ca_uploader_destroy(struct ca_uploader *uploader);
 void ca_uploader_configure(struct ca_uploader *uploader, const struct ca_upload_settings *settings);
 /* now_ms is any monotonic millisecond clock. */
 void ca_uploader_periodic(struct ca_uploader *uploader, uint64_t now_ms, bool armed);
+/* Whether the vehicle has really been armed since power-up (not just assumed armed while starting up or after a lost
+ * heartbeat). Needed for CA_UPLOAD_SCAN_AFTER_DISARM. Call before ca_uploader_periodic(). */
+void ca_uploader_set_has_armed(struct ca_uploader *uploader, bool has_armed);
 /* Whether the camera is recording, and to which files (some cameras write two; none if it does not say; a file
  * changed in the last few seconds is left alone in any case). Call before ca_uploader_periodic(). */
 void ca_uploader_set_recording(struct ca_uploader *uploader, bool recording, const char *const *files, unsigned count);

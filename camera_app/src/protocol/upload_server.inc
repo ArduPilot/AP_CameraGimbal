@@ -66,6 +66,55 @@ static void upload_notify(void *user, enum ca_upload_event event, unsigned files
     send_status_text(server, MAV_SEVERITY_INFO, text);
 }
 
+// "Armed since power-up" must outlive a restart of camera-app, but not a reboot: it is kept in a file next to the
+// status file that holds this boot's id (the file may be on a disk that survives a reboot).
+static bool upload_armed_marker(const struct ca_mavlink_server *server, char *path, size_t size, char *boot_id, size_t id_size)
+{
+    boot_id[0] = '\0';
+    FILE *file = fopen("/proc/sys/kernel/random/boot_id", "r");
+    if (file == NULL) return false;
+    const bool read = fgets(boot_id, (int)id_size, file) != NULL;
+    fclose(file);
+    if (!read) return false;
+    boot_id[strcspn(boot_id, "\r\n")] = '\0';
+    return boot_id[0] != '\0' && snprintf(path, size, "%s.armed", server->upload_status_path) < (int)size;
+}
+
+static void upload_armed_load(struct ca_mavlink_server *server)
+{
+    char path[sizeof(server->upload_status_path) + 8], boot_id[64], saved[64] = "";
+    if (!upload_armed_marker(server, path, sizeof(path), boot_id, sizeof(boot_id))) return;
+    const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return;
+    const ssize_t length = read(fd, saved, sizeof(saved) - 1U);
+    close(fd);
+    if (length <= 0) return;
+    saved[length] = '\0';
+    saved[strcspn(saved, "\r\n")] = '\0';
+    if (strcmp(saved, boot_id) == 0) server->upload_has_armed = server->upload_armed_saved = true;
+}
+
+// Tried again every few seconds until it works. The file is not followed if it is a symbolic link (the status
+// file's folder may be one that others can write to).
+static void upload_armed_save(struct ca_mavlink_server *server, uint64_t now)
+{
+    if (server->upload_armed_try_ms && now - server->upload_armed_try_ms < 5000U) return;
+    server->upload_armed_try_ms = now ? now : 1U;
+    char path[sizeof(server->upload_status_path) + 8], boot_id[64];
+    if (!upload_armed_marker(server, path, sizeof(path), boot_id, sizeof(boot_id))) {
+        server->upload_armed_saved = true; // no boot id to key it by (not Linux): nothing to save
+        return;
+    }
+    (void)unlink(path); // from an earlier boot, or a link
+    const int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    char text[sizeof(boot_id) + 2];
+    const int length = snprintf(text, sizeof(text), "%s\n", boot_id);
+    const bool ok = length > 0 && write(fd, text, (size_t)length) == length;
+    if (close(fd) == 0 && ok) server->upload_armed_saved = true;
+    else (void)unlink(path);
+}
+
 static bool upload_open(struct ca_mavlink_server *server, const struct ca_mavlink_server_config *config)
 {
     const char *ready = getenv("CAMERA_APP_READY_PATH");
@@ -85,6 +134,7 @@ static bool upload_open(struct ca_mavlink_server *server, const struct ca_mavlin
     server->upload_holdoff_ms = holdoff && *holdoff ? strtoull(holdoff, NULL, 10) : UPLOAD_HOLDOFF_MS;
     (void)unlink(server->upload_status_path); /* from an earlier run */
     (void)unlink(server->upload_trigger_path);
+    upload_armed_load(server);
     server->uploader = ca_uploader_create();
     if (server->uploader != NULL) ca_uploader_set_notify(server->uploader, upload_notify, server);
     return server->uploader != NULL;
@@ -101,7 +151,7 @@ static void upload_configure(struct ca_mavlink_server *server)
 {
     const struct ca_config *config = &server->parameters;
     struct ca_upload_settings settings = {};
-    settings.enable = config->upload_enable;
+    settings.enable = config->upload_mode != CA_UPLOAD_MODE_DISABLED;
     upload_copy(settings.disabled_reason, sizeof(settings.disabled_reason), server->upload_problem);
     upload_copy(settings.config_path, sizeof(settings.config_path), server->rclone_config);
     const char *service = config->upload_service == CA_UPLOAD_SERVICE_DROPBOX ? APCAM_UPLOAD_DROPBOX_NAME : APCAM_UPLOAD_REMOTE_NAME;
@@ -126,6 +176,11 @@ static void upload_configure(struct ca_mavlink_server *server)
     upload_copy(settings.capture_root, sizeof(settings.capture_root), server->capture_root);
     upload_copy(settings.record_root, sizeof(settings.record_root), server->record_root);
     settings.what = (unsigned)config->upload_what;
+    switch (config->upload_mode) {
+    case CA_UPLOAD_MODE_MANUAL: settings.auto_upload = CA_UPLOAD_SCAN_NEVER; break;
+    case CA_UPLOAD_MODE_AFTER_DISARM: settings.auto_upload = CA_UPLOAD_SCAN_AFTER_DISARM; break;
+    default: settings.auto_upload = CA_UPLOAD_SCAN_WHEN_DISARMED; break;
+    }
     settings.after_upload = (enum ca_upload_after)config->upload_after;
     settings.low_space_percent = config->upload_low_space_percent;
     settings.bandwidth_kib_s = config->upload_bandwidth_kib_s;
@@ -153,15 +208,18 @@ static void upload_write_status(struct ca_mavlink_server *server, uint64_t now)
 static void upload_periodic(struct ca_mavlink_server *server, uint64_t now)
 {
     if (server->uploader == NULL) return;
-    // After the start-up hold-off, no flight controller seen yet counts as
-    // disarmed, so a bench camera uploads. Once one has been seen, a lost heartbeat counts as armed.
     if (!server->upload_started_ms) server->upload_started_ms = now ? now : 1U;
     // This runs on every pass of the main loop; the uploader needs it ten times a second.
     if (server->upload_tick_ms && now - server->upload_tick_ms < 100U) return;
     server->upload_tick_ms = now ? now : 1U;
     const bool starting = now - server->upload_started_ms < server->upload_holdoff_ms;
-    const bool armed = starting || (server->have_vehicle_armed &&
-                       (server->vehicle_armed || now - server->vehicle_heartbeat_ms > VEHICLE_HEARTBEAT_TIMEOUT_MS));
+    // After-disarm mode requires a heartbeat even after a restart with the armed note saved.
+    const bool armed = starting || (server->have_vehicle_armed ?
+                       (server->vehicle_armed || now - server->vehicle_heartbeat_ms > VEHICLE_HEARTBEAT_TIMEOUT_MS) :
+                       server->parameters.upload_mode == CA_UPLOAD_MODE_AFTER_DISARM);
+    // upload_has_armed is set by the heartbeat handler, from a real report of armed and not the assumed armed above.
+    if (server->upload_has_armed && !server->upload_armed_saved) upload_armed_save(server, now);
+    ca_uploader_set_has_armed(server->uploader, server->upload_has_armed);
     upload_configure(server);
     // The web page's "Upload now" button creates this file. Checked four times a second.
     if (now - server->upload_trigger_ms >= 250U) {
