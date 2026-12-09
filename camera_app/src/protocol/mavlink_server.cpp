@@ -3744,6 +3744,7 @@ static void update_lidar(struct ca_mavlink_server *server, uint64_t now)
     if (!have_range || range.timestamp_ms == server->lidar_sample_ms) return;
     server->lidar_sample_ms = range.timestamp_ms;
     ca_metadata_set_lidar(range.range_m, range.timestamp_ms);
+#if APCAM_LIDAR_MAVLINK
     // DISTANCE_SENSOR cannot carry a longer range
     const float range_cm = roundf(range.range_m * 100.0f);
     if (monotonic_ms() - range.timestamp_ms > 250U ||
@@ -3779,6 +3780,7 @@ static void update_lidar(struct ca_mavlink_server *server, uint64_t now)
     (void)mavlink_msg_distance_sensor_encode_status(server->system_id,
         server->camera_component_id, &server->encode_status, &message, &sensor);
     broadcast_message(server, &message);
+#endif /* APCAM_LIDAR_MAVLINK */
 }
 #endif
 
