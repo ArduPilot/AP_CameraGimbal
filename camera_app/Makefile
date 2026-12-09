@@ -79,6 +79,10 @@ MAVLINK_STAMP := build/$(CAMERA_BACKEND)/mavlink-dialect
 MAVLINK_DEPS := $(APCAM_HEADERS) $(MAVLINK_HEADER) $(MAVLINK_STAMP) include/camera_app/mavlink.h
 MAVLINK_CPPFLAGS := -I$(MAVLINK_GEN_DIR) -DCA_MAVLINK_DIALECT=$(MAVLINK_DIALECT)
 
+# Optical flow: the KLT tracker from the opticalflow library at the top of the repository.
+OPTICALFLOW_ROOT := ../opticalflow
+OPTICAL_FLOW_SOURCES := src/opticalflow/optical_flow.cpp src/opticalflow/flow_klt.cpp $(OPTICALFLOW_ROOT)/src/klt.cpp
+
 # rpi_libcam_caddx combines the Raspberry Pi media backend with the CADDX gimbal.
 ifeq ($(CAMERA_BACKEND),rpi_libcam_caddx)
 BACKEND_DIR := src/backends/rpi_libcam
@@ -87,7 +91,7 @@ else
 BACKEND_DIR := src/backends/$(CAMERA_BACKEND)
 CONTROL_DIR := $(BACKEND_DIR)
 endif
-CPPFLAGS = -Ibuild $(APCAM_CPPFLAGS) -Iinclude -I$(BACKEND_DIR) $(MAVLINK_CPPFLAGS)
+CPPFLAGS = -Ibuild $(APCAM_CPPFLAGS) -Iinclude -I$(BACKEND_DIR) -I$(OPTICALFLOW_ROOT)/include $(MAVLINK_CPPFLAGS)
 # Required language/runtime settings follow user flags, including command-line overrides.
 override CXXFLAGS += -std=gnu++17 -fno-exceptions -fno-rtti -Wno-missing-field-initializers
 APP_CXXFLAGS = $(filter-out -std=%,$(CFLAGS)) $(CXXFLAGS)
@@ -246,7 +250,7 @@ A8_HOST_SOURCES := $(filter-out src/backends/mt11/control.cpp \
 # RPi target with stub media, for host tests of its MAVLink behaviour.
 RPI_HOST_TARGET := tests/camera-app-rpi-host
 RPI_HOST_SOURCES := $(filter-out $(CONTROL_DIR)/control.cpp src/protocol/unigcs.cpp,$(COMMON_SOURCES)) \
-	src/backends/caddx/control.cpp src/media/stub.cpp src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/backend.cpp
+	src/backends/caddx/control.cpp src/media/stub.cpp src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/backend.cpp $(OPTICAL_FLOW_SOURCES)
 SITL_VARIANT := $(if $(filter mt11,$(CAMERA_BACKEND)),sitl,$(CAMERA_BACKEND)-sitl)
 SITL_TARGET ?= ../build/$(SITL_VARIANT)/camera-app
 SITL_OBJDIR ?= build/$(SITL_VARIANT)
@@ -368,7 +372,7 @@ A8_XOP_OBJECTS := $(patsubst $(RTSP_ROOT)/%.cpp,build/$(CAMERA_BACKEND)/xop/%.o,
 	build/$(CAMERA_BACKEND)/xop/xop/RtpConnection.o
 ARM_APP_OBJECTS := $(patsubst %.cpp,build/$(CAMERA_BACKEND)/c/%.o,$(COMMON_SOURCES) \
 	src/streaming/live_video_server.cpp src/recording/mp4_minimp4.cpp \
-	$(if $(UPLOAD_FIRMWARE),$(UPLOAD_SOURCES)) $(BACKEND_DIR)/media.cpp $(BACKEND_DIR)/pipeline.cpp $(if $(filter rpi_libcam_caddx,$(CAMERA_BACKEND)),$(BACKEND_DIR)/jpeg.cpp) $(if $(filter a8 zr10,$(CAMERA_BACKEND)),src/backends/siyi/overlay.cpp) $(if $(filter a8,$(CAMERA_BACKEND)),$(BACKEND_DIR)/isp.cpp) $(if $(filter zr10,$(CAMERA_BACKEND)),src/compat/zr10_uclibc.cpp) $(if $(filter z1mini,$(CAMERA_BACKEND)),$(BACKEND_DIR)/glibc_compat.cpp $(BACKEND_DIR)/native.cpp))
+	$(if $(UPLOAD_FIRMWARE),$(UPLOAD_SOURCES)) $(BACKEND_DIR)/media.cpp $(BACKEND_DIR)/pipeline.cpp $(if $(filter rpi_libcam_caddx,$(CAMERA_BACKEND)),$(BACKEND_DIR)/jpeg.cpp $(OPTICAL_FLOW_SOURCES)) $(if $(filter a8 zr10,$(CAMERA_BACKEND)),src/backends/siyi/overlay.cpp) $(if $(filter a8,$(CAMERA_BACKEND)),$(BACKEND_DIR)/isp.cpp) $(if $(filter zr10,$(CAMERA_BACKEND)),src/compat/zr10_uclibc.cpp) $(if $(filter z1mini,$(CAMERA_BACKEND)),$(BACKEND_DIR)/glibc_compat.cpp $(BACKEND_DIR)/native.cpp))
 OBJECTS := $(ARM_APP_OBJECTS) build/$(CAMERA_BACKEND)/rtsp_xop.o $(A8_XOP_OBJECTS)
 
 $(TARGET): Makefile $(OBJECTS) $(if $(UPLOAD_ANY),$(UPLOAD_MBEDTLS)/stamp)
@@ -547,6 +551,15 @@ $(RPI_HOST_TARGET): build/binlog_version.h $(RPI_HOST_SOURCES) $(MAVLINK_DEPS) b
 	$(call progress,Linking $@)
 	$(HOST_CXX) $(CPPFLAGS) -DCAMERA_APP_UPLOAD_TEST_HOOKS -isystem build/host/mbedtls/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp %.o,$^) \
 		build/host/mbedtls/lib/libmbedtls.a build/host/mbedtls/lib/libmbedx509.a build/host/mbedtls/lib/libtfpsacrypto.a -lm -lpthread
+
+.PHONY: opticalflow-test
+opticalflow-test: tests/test_optical_flow
+	$(MAKE) -C $(OPTICALFLOW_ROOT) test
+	./tests/test_optical_flow
+test: opticalflow-test
+
+tests/test_optical_flow: tests/test_optical_flow.cpp include/camera_app/optical_flow.h
+	$(HOST_CXX) $(CPPFLAGS) $(APP_CXXFLAGS) -o $@ $< -lm
 
 build/mt11_overlay.o: src/backends/mt11/overlay.cpp
 	mkdir -p build
