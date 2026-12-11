@@ -242,10 +242,17 @@ enum ca_upload_after_mode {
     CA_UPLOAD_AFTER_DELETE_WHEN_LOW = 2,
 };
 
+struct ca_optical_flow_config {
+    bool enabled;
+    unsigned max_tilt_deg;
+    bool gimbal_check;
+};
+
 struct ca_config {
     struct ca_lens_calibration calibration[CA_CAL_NONE];
     struct ca_survey_config survey;
     struct ca_detect_config detect;
+    struct ca_optical_flow_config optical_flow;
     struct ca_network_config network;
     bool network_capture;
     struct ca_vpn_config vpn;

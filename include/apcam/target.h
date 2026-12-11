@@ -104,6 +104,10 @@
 #ifndef APCAM_MEDIA_ROOT
 #define APCAM_MEDIA_ROOT "/mnt"
 #endif
+/* Targets with optical flow set this to 1. */
+#ifndef APCAM_HAVE_OPTICAL_FLOW
+#define APCAM_HAVE_OPTICAL_FLOW 0
+#endif
 #ifndef APCAM_LOG_ROOT
 #define APCAM_LOG_ROOT "/mnt/logs"
 #endif
