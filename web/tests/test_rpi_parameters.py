@@ -236,12 +236,12 @@ try:
         status, page = request("GET", route)
         marked = re.findall(r'<a href="([^"]*)" aria-current=page>', page)
         assert status == 200 and marked == [link], (route, status, marked)
-    this_file = urllib.parse.quote(os.path.abspath(__file__))
-    media_file = root / "mnt" / "nav-test.txt"  # only files in the media area can be deleted
+    media_file = root / "mnt" / "nav-test.txt"  # the Files page serves only the media area
     media_file.parent.mkdir(parents=True, exist_ok=True)
     media_file.write_text("x", encoding="utf-8")
-    for route in ("/files?path=" + urllib.parse.quote(str(rclone_config.parent)), "/view?path=" + this_file,
-                  "/delete-confirm?path=" + urllib.parse.quote(str(media_file))):
+    quoted = urllib.parse.quote(str(media_file))
+    for route in ("/files?path=" + urllib.parse.quote(str(media_file.parent)), "/view?path=" + quoted,
+                  "/delete-confirm?path=" + quoted):
         status, page = request("GET", route)
         marked = re.findall(r'<a href="([^"]*)" aria-current=page>', page)
         assert status == 200 and len(marked) == 1 and marked[0].startswith("/files?path="), (route, status, marked)

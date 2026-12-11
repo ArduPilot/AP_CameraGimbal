@@ -123,6 +123,12 @@
 #ifndef MEDIA_ROOT
 #define MEDIA_ROOT "/mnt"
 #endif
+/* The settings (and the cloud sign-in) are on the SD card too, so the Files page shows only the photos and recordings
+ * (DCIM) and the flight logs (APCAM_LOG_ROOT, /mnt/logs). The simulator's media folder is elsewhere, so it keeps
+ * the whole of that. */
+#if !defined(FILE_BROWSER_ROOT) && !defined(MT11_WEB_SITL) && !defined(WEB_PORTABLE_SITL)
+#define FILE_BROWSER_ROOT "/mnt/DCIM:/mnt/logs"
+#endif
 #ifndef CAPTURE_ROOT
 #define CAPTURE_ROOT MEDIA_ROOT "/DCIM/capture"
 #endif

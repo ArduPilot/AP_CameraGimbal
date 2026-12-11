@@ -379,6 +379,8 @@ enum string_id {
     S_E_SWITCH_LOCK,
     S_NOT_MOUNTED,
     S_E_PATH_ABSOLUTE,
+    S_E_PATH_OUTSIDE,
+    S_E_NO_MEDIA,
     S_E_PATH_RESOLVE,
     S_E_TARGET_MISSING,
     S_E_DELETE_BENEATH,
@@ -1223,6 +1225,8 @@ static constexpr Translations translations = [] {
     result[S_E_SWITCH_LOCK] = {"Cannot lock application switching: %s", "无法锁定应用切换：%s", "アプリ切り替えをロックできません: %s"};
     result[S_NOT_MOUNTED] = {"not mounted; ", "未挂载；", "未マウント。"};
     result[S_E_PATH_ABSOLUTE] = {"Path must be absolute", "路径必须是绝对路径", "パスは絶対パスである必要があります"};
+    result[S_E_PATH_OUTSIDE] = {"That path is outside the folders the Files page can show.", "该路径不在文件页面可显示的文件夹内。", "このパスはファイルページで表示できるフォルダの外にあります。"};
+    result[S_E_NO_MEDIA] = {"The media storage is not available. Is the SD card in?", "媒体存储不可用。SD 卡是否已插入？", "メディアストレージが利用できません。SDカードは入っていますか？"};
     result[S_E_PATH_RESOLVE] = {"Cannot resolve path: %s", "无法解析路径：%s", "パスを解決できません: %s"};
     result[S_E_TARGET_MISSING] = {"Target does not exist", "目标不存在", "対象が存在しません"};
     result[S_E_DELETE_BENEATH] = {"Deletion is permitted only beneath %s", "只允许删除 %s 之下的内容", "削除できるのは %s 配下のみです"};
@@ -1509,7 +1513,7 @@ static constexpr Translations translations = [] {
     result[S_FILES_DOWNLOAD] = {"Download", "下载", "ダウンロード"};
     result[S_FILES_DELETE] = {"Delete", "删除", "削除"};
     result[S_FILES_TRUNCATED] = {"Only the first 5000 entries are shown.", "仅显示前 5000 个条目。", "先頭の 5000 件のみ表示しています。"};
-    result[S_FILES_LEGEND] = {"Type letters: d directory, f regular file, l symbolic link, c character device, b block device, p FIFO, s socket. Files outside %s can be viewed or downloaded but never deleted through this service.", "类型字母：d 目录，f 普通文件，l 符号链接，c 字符设备，b 块设备，p FIFO，s 套接字。%s 之外的文件可以查看或下载，但不能通过本服务删除。", "種類の記号: d ディレクトリ、f 通常ファイル、l シンボリックリンク、c キャラクターデバイス、b ブロックデバイス、p FIFO、s ソケット。%s の外にあるファイルは表示・ダウンロードはできますが、このサービスからは削除できません。"};
+    result[S_FILES_LEGEND] = {"Type letters: d directory, f regular file, l symbolic link, c character device, b block device, p FIFO, s socket. This page shows only the folders in the links above (a developer build can list others). Files can be deleted only beneath the media area.", "类型字母：d 目录，f 普通文件，l 符号链接，c 字符设备，b 块设备，p FIFO，s 套接字。本页面只显示上方链接中的文件夹（开发者构建可以列出其他文件夹）。只能删除媒体区域之下的文件。", "種類の記号: d ディレクトリ、f 通常ファイル、l シンボリックリンク、c キャラクターデバイス、b ブロックデバイス、p FIFO、s ソケット。このページには上のリンクにあるフォルダーだけが表示されます（開発者向けビルドでは他のフォルダーも表示できます）。削除できるのはメディア領域内のファイルのみです。"};
     result[S_TITLE_VIEWER] = {"%s file viewer", "%s 文件查看器", "%s ファイルビューアー"};
     result[S_TS_SEEK_ERROR] = {"Unable to seek to that position. Try another position or download the recording.", "无法跳转至该位置。请尝试其他位置或下载录像。", "その位置に移動できません。別の位置を試すか録画をダウンロードしてください。"};
     result[S_TS_LOADING] = {"Loading video…", "正在加载视频…", "動画を読み込み中…"};

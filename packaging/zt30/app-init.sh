@@ -11,7 +11,8 @@ export CAMERA_APP_CONFIG="$app_dir/camera.ini"
 export CAMERA_APP_READY_PATH="$run_dir/camera-app.ready"
 export CAMERA_APP_RECORD_ROOT=/mnt/DCIM
 export CAMERA_APP_CAPTURE_ROOT=/mnt/DCIM/capture
-export CAMERA_APP_LOG_ROOT="$run_dir"
+mkdir -p "$run_dir/logs"
+export CAMERA_APP_LOG_ROOT="$run_dir/logs"
 export TMP="$run_dir"
 # Recovery SSH is independent of payload selection and configuration defaults.
 "$app_dir/start-dropbear.sh" >"$run_dir/dropbear.log" 2>&1 &

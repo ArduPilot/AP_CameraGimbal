@@ -155,6 +155,8 @@
 #ifndef CAPTURE_ROOT
 #define CAPTURE_ROOT MEDIA_ROOT "/DCIM/capture"
 #endif
+/* The Files page shows only the media area (MEDIA_ROOT), as the rest of the filesystem holds the settings, passwords
+ * and cloud sign-in tokens. FILE_BROWSER_ROOT names other directories instead, separated by ":" (see web/Makefile). */
 #ifndef REPLACEMENT_CONFIG_PATH
 #define REPLACEMENT_CONFIG_PATH "/app/camera.ini"
 #endif
@@ -4695,6 +4697,104 @@ static void path_parent(const char *path, char output[PATH_MAX])
     else snprintf(output, PATH_MAX, "/");
 }
 
+#define FILE_BROWSER_MAX_ROOTS 8
+
+/* The directories the Files page may show, resolved (see FILE_BROWSER_ROOT above), and how many there are. One that
+ * does not exist (no SD card in) is left out. */
+static unsigned file_browser_roots(char roots[FILE_BROWSER_MAX_ROOTS][PATH_MAX])
+{
+#ifdef FILE_BROWSER_ROOT
+    char list[2 * PATH_MAX];
+    if (snprintf(list, sizeof(list), "%s", FILE_BROWSER_ROOT) >= (int)sizeof(list)) return 0;  /* not cut mid-path */
+    unsigned count = 0;
+    char *save;
+    for (char *name = strtok_r(list, ":", &save); name != NULL && count < FILE_BROWSER_MAX_ROOTS;
+         name = strtok_r(NULL, ":", &save)) {
+        struct stat info;
+        if (name[0] == '/' && realpath(name, roots[count]) != NULL && stat(roots[count], &info) == 0 &&
+            S_ISDIR(info.st_mode)) count++;
+    }
+    return count;
+#else
+    /* The media area. Not split at ':' (a runtime MEDIA_ROOT may contain one). */
+    struct stat info;
+    return (realpath(MEDIA_ROOT, roots[0]) != NULL && stat(roots[0], &info) == 0 && S_ISDIR(info.st_mode)) ? 1 : 0;
+#endif
+}
+
+static bool file_browser_is_root(const char *resolved, char roots[FILE_BROWSER_MAX_ROOTS][PATH_MAX], unsigned count)
+{
+    for (unsigned i = 0; i < count; i++)
+        if (strcmp(resolved, roots[i]) == 0) return true;
+    return false;
+}
+
+/* A resolved path is inside one of the roots (or is one). The roots are resolved, so a link leading out of one does not
+ * lead anywhere the page can go. */
+static bool file_browser_in(const char *resolved, char roots[FILE_BROWSER_MAX_ROOTS][PATH_MAX], unsigned count)
+{
+    for (unsigned i = 0; i < count; i++)
+        if (strcmp(roots[i], "/") == 0 || strcmp(resolved, roots[i]) == 0 || path_is_below(roots[i], resolved)) return true;
+    return false;
+}
+
+/* Deletion reaches only what the page shows: strictly beneath one of the roots (a root itself is not deleted), or for
+ * the folder holding a link, inside one. This is on top of the media area limit, so a developer's wider roots stay
+ * read-only outside it. */
+static bool file_browser_may_delete_in(const char *resolved, bool folder_of_a_link)
+{
+    char roots[FILE_BROWSER_MAX_ROOTS][PATH_MAX];
+    const unsigned count = file_browser_roots(roots);
+    for (unsigned i = 0; i < count; i++) {
+        if (strcmp(roots[i], "/") == 0 ? resolved[1] != '\0' || folder_of_a_link : path_is_below(roots[i], resolved)) return true;
+        if (folder_of_a_link && strcmp(resolved, roots[i]) == 0) return true;
+    }
+    return false;
+}
+
+/* Where the Files page starts: the first of its folders that exists (the media area unless the build says otherwise).
+ * Only a list of folders is looked at: the default is the media area, which may be on a slow network mount. */
+static void file_browser_home(char home[PATH_MAX])
+{
+#ifdef FILE_BROWSER_ROOT
+    char list[2 * PATH_MAX];
+    snprintf(list, sizeof(list), "%s", FILE_BROWSER_ROOT);
+    char *save;
+    for (char *name = strtok_r(list, ":", &save); name != NULL; name = strtok_r(NULL, ":", &save)) {
+        struct stat info;
+        if (name[0] == '/' && stat(name, &info) == 0 && S_ISDIR(info.st_mode)) {
+            snprintf(home, PATH_MAX, "%s", name);
+            return;
+        }
+    }
+    snprintf(home, PATH_MAX, "%.*s", (int)strcspn(FILE_BROWSER_ROOT, ":"), FILE_BROWSER_ROOT);
+#else
+    snprintf(home, PATH_MAX, "%s", MEDIA_ROOT);
+#endif
+}
+
+/* The folders files can be deleted in, for messages: the Files page's folders that are in the media area, such as
+ * "/mnt/DCIM, /mnt/logs". (Others, like the ZT30's logs in RAM, can be browsed but not deleted from.) */
+static void file_browser_delete_names(char *names, size_t size)
+{
+    char roots[FILE_BROWSER_MAX_ROOTS][PATH_MAX];
+    const unsigned count = file_browser_roots(roots);
+    char media[PATH_MAX];
+    if (realpath(MEDIA_ROOT, media) == NULL) snprintf(media, sizeof(media), "%s", MEDIA_ROOT);
+    size_t used = 0;
+    names[0] = '\0';
+    for (unsigned i = 0; i < count; i++) {
+        if (strcmp(roots[i], media) != 0 && !path_is_below(media, roots[i]) && strcmp(media, "/") != 0) continue;
+        const size_t separator = used > 0 ? 2U : 0U, length = strlen(roots[i]);
+        if (used + separator + length + 1 > size) break; /* the rest do not fit: leave them out */
+        if (separator) memcpy(names + used, ", ", separator);
+        memcpy(names + used + separator, roots[i], length);
+        used += separator + length;
+        names[used] = '\0';
+    }
+    if (used == 0) snprintf(names, size, "%s", MEDIA_ROOT);
+}
+
 static bool canonical_existing_path(const char *path, char resolved[PATH_MAX],
                                     char *error, size_t error_size)
 {
@@ -4702,8 +4802,18 @@ static bool canonical_existing_path(const char *path, char resolved[PATH_MAX],
         snprintf(error, error_size, "%s", T(S_E_PATH_ABSOLUTE));
         return false;
     }
+    char roots[FILE_BROWSER_MAX_ROOTS][PATH_MAX];
+    const unsigned count = file_browser_roots(roots);
+    if (count == 0) {
+        snprintf(error, error_size, "%s", T(S_E_NO_MEDIA));
+        return false;
+    }
     if (realpath(path, resolved) == NULL) {
         snprintf(error, error_size, T(S_E_PATH_RESOLVE), strerror(errno));
+        return false;
+    }
+    if (!file_browser_in(resolved, roots, count)) {
+        snprintf(error, error_size, "%s", T(S_E_PATH_OUTSIDE));
         return false;
     }
     return true;
@@ -4721,10 +4831,10 @@ static bool path_can_be_deleted(const char *path)
     if (S_ISLNK(st.st_mode)) {
         path_parent(path, parent);
         if (realpath(parent, resolved) == NULL) return false;
-        return strcmp(resolved, root) == 0 || path_is_below(root, resolved);
+        return (strcmp(resolved, root) == 0 || path_is_below(root, resolved)) && file_browser_may_delete_in(resolved, true);
     }
     if (realpath(path, resolved) == NULL) return false;
-    return path_is_below(root, resolved);
+    return path_is_below(root, resolved) && file_browser_may_delete_in(resolved, false);
 }
 
 static int remove_tree_item(const char *path, const struct stat *st,
@@ -4756,8 +4866,10 @@ static bool delete_media_path(const char *path, char *deleted_path,
         path_parent(path, parent);
         base = strrchr(path, '/');
         if (base == NULL || base[1] == '\0' || realpath(parent, resolved) == NULL ||
-            !(strcmp(resolved, root) == 0 || path_is_below(root, resolved))) {
-            snprintf(error, error_size, T(S_E_DELETE_BENEATH), MEDIA_ROOT);
+            !(strcmp(resolved, root) == 0 || path_is_below(root, resolved)) || !file_browser_may_delete_in(resolved, true)) {
+            char names[2 * PATH_MAX];
+            file_browser_delete_names(names, sizeof(names));
+            snprintf(error, error_size, T(S_E_DELETE_BENEATH), names);
             return false;
         }
         if (snprintf(safe_target, sizeof(safe_target), "%s/%s", resolved, base + 1) >=
@@ -4772,8 +4884,11 @@ static bool delete_media_path(const char *path, char *deleted_path,
         result = unlink(safe_target);
         snprintf(deleted_path, deleted_size, "%s", safe_target);
     } else {
-        if (realpath(path, resolved) == NULL || !path_is_below(root, resolved)) {
-            snprintf(error, error_size, T(S_E_DELETE_BENEATH), MEDIA_ROOT);
+        if (realpath(path, resolved) == NULL || !path_is_below(root, resolved) ||
+            !file_browser_may_delete_in(resolved, false)) {
+            char names[2 * PATH_MAX];
+            file_browser_delete_names(names, sizeof(names));
+            snprintf(error, error_size, T(S_E_DELETE_BENEATH), names);
             return false;
         }
         if (lstat(resolved, &st) < 0) {
@@ -4882,7 +4997,9 @@ static void append_nav(APC_StringBuffer *page, const char *route,
                      "<a href=\"/raw\"%s>%s</a><a href=\"/users\"%s>%s</a><a href=\"/files?path=",
                nav_mark(current, "/"), T(S_NAV_STATUS), nav_mark(current, "/parameters"), T(S_NAV_PARAMETERS),
                nav_mark(current, "/raw"), T(S_NAV_RAW), nav_mark(current, "/users"), T(S_NAV_USERS));
-    page->append_url(MEDIA_ROOT);
+    char files_home[PATH_MAX];
+    file_browser_home(files_home);
+    page->append_url(files_home);
     page->appendf("\"%s>%s</a><a href=\"/live\"%s>%s</a><a href=\"/sensors\"%s>%s</a>"
                      "<a href=\"/log\"%s>%s</a>",
                nav_mark(current, "/files"), T(S_NAV_FILES), nav_mark(current, "/live"), T(S_NAV_LIVE),
@@ -5908,9 +6025,10 @@ static char *render_raw_page(const char *message, bool message_is_error, size_t 
 
 static const char *files_script = "files.js";
 
+/* path_error, if given, is shown under the Open path button: the path that was typed there was refused. */
 static char *render_files_page(const char *requested_path, const char *message,
                                bool message_is_error, size_t *page_len,
-                               char *error, size_t error_size)
+                               char *error, size_t error_size, const char *path_error = NULL)
 {
     APC_StringBuffer page;
     char resolved[PATH_MAX];
@@ -5920,7 +6038,9 @@ static char *render_files_page(const char *requested_path, const char *message,
     const struct dirent *entry;
     unsigned shown = 0;
 
-    if (!canonical_existing_path(requested_path != NULL ? requested_path : MEDIA_ROOT,
+    char home[PATH_MAX];
+    file_browser_home(home);
+    if (!canonical_existing_path(requested_path != NULL ? requested_path : home,
                                  resolved, error, error_size)) return NULL;
     directory = opendir(resolved);
     if (directory == NULL) {
@@ -5940,17 +6060,23 @@ static char *render_files_page(const char *requested_path, const char *message,
                       "<input aria-label=\"%s\" required type=text name=path value=\"",
                T(S_FILES_PATH));
     page.append_html(resolved);
-    page.appendf("\"><button type=submit>%s</button></form>"
-                      "<p><a href=\"/files?path=%%2F\">/</a> &middot; "
-                      "<a href=\"/files?path=", T(S_FILES_OPEN));
-    page.append_url(APP_DIR);
-    page.append("\">");
-    page.append_html(APP_DIR);
-    page.append("</a> &middot; <a href=\"/files?path=");
-    page.append_url(MEDIA_ROOT);
-    page.append("\">");
-    page.append_html(MEDIA_ROOT);
-    page.append("</a></p></section>"
+    /* from: where the page is now, so that a path refused here leaves the page where it was */
+    page.append("\"><input type=hidden name=from value=\"");
+    page.append_html(resolved);
+    page.appendf("\"><button type=submit>%s</button></form>", T(S_FILES_OPEN));
+    append_notice(&page, path_error, true);
+    page.append("<p>");
+    char roots[FILE_BROWSER_MAX_ROOTS][PATH_MAX];
+    const unsigned root_count = file_browser_roots(roots);
+    for (unsigned i = 0; i < root_count; i++) {
+        if (i > 0) page.append(" &middot; ");
+        page.append("<a href=\"/files?path=");
+        page.append_url(roots[i]);
+        page.append("\">");
+        page.append_html(roots[i]);
+        page.append("</a>");
+    }
+    page.append("</p></section>"
                     "<section class=card><h2>");
     page.append_html(resolved);
     webroot.render(page, "files-controls.html", {});
@@ -5961,7 +6087,7 @@ static char *render_files_page(const char *requested_path, const char *message,
                           "data-column=%u>%s</button></th>", i, T((string_id)(labels[i])));
     }
     page.appendf("<th scope=col>%s</th></tr></thead><tbody>", T(S_FILES_ACTIONS));
-    if (strcmp(resolved, "/") != 0) {
+    if (strcmp(resolved, "/") != 0 && !file_browser_is_root(resolved, roots, root_count)) {
         page.append("<tr data-parent=1><td><a href=\"");
         append_path_query(&page, "/files?path=", parent);
         page.appendf("\">../</a></td><td>%s</td><td>-</td><td>-</td><td>-</td><td></td></tr>",
@@ -6014,10 +6140,12 @@ static char *render_files_page(const char *requested_path, const char *message,
     page.append("</tbody></table>");
     if (shown == 5000) page.appendf("<p class=notice>%s</p>", T(S_FILES_TRUNCATED));
     page.append("<p class=muted>");
-    page.appendf(T(S_FILES_LEGEND), MEDIA_ROOT);
+    page.append(T(S_FILES_LEGEND));
     page.append("</p></section><script src=/files.js defer></script></body></html>");
     *page_len = page.size();
-    return page.release();
+    char *result = page.release();
+    if (result == NULL) snprintf(error, error_size, "%s", T(S_E_CONFIG_UNREADABLE));  /* out of memory */
+    return result;
 }
 
 static char *render_view_page(const char *requested_path, size_t *page_len,
@@ -6031,8 +6159,8 @@ static char *render_view_page(const char *requested_path, size_t *page_len,
     struct stat st;
     const char *mime;
 
-    if (!canonical_existing_path(requested_path, resolved, error, error_size) ||
-        stat(resolved, &st) < 0 || !S_ISREG(st.st_mode)) {
+    if (!canonical_existing_path(requested_path, resolved, error, error_size)) return NULL;
+    if (stat(resolved, &st) < 0 || !S_ISREG(st.st_mode)) {
         snprintf(error, error_size, "%s", T(S_E_VIEW_REGULAR));
         return NULL;
     }
@@ -6098,7 +6226,9 @@ static char *render_delete_page(const char *requested_path, size_t *page_len,
 
     if (requested_path == NULL || lstat(requested_path, &st) < 0 ||
         !path_can_be_deleted(requested_path)) {
-        snprintf(error, error_size, T(S_E_DELETE_EXISTING), MEDIA_ROOT);
+        char names[2 * PATH_MAX];
+        file_browser_delete_names(names, sizeof(names));
+        snprintf(error, error_size, T(S_E_DELETE_EXISTING), names);
         return NULL;
     }
     if (S_ISLNK(st.st_mode)) snprintf(resolved, sizeof(resolved), "%s", requested_path);
@@ -7789,6 +7919,34 @@ static void send_files_page(int fd, const char *path, const char *message, bool 
     free(page);
 }
 
+/* GET /files: a path that cannot be shown stays on the directory it was typed in ("from"), with the reason shown. */
+static void send_files_page_or_stay(int fd, const APC_HTTPRequest *request, const char *path)
+{
+    char error[256], unused[256];
+    size_t length;
+    char *page = render_files_page(path, NULL, false, &length, error, sizeof(error));
+    if (page != NULL) {
+        send_response(fd, 200, "OK", "text/html; charset=utf-8", page, length, NULL);
+        free(page);
+        return;
+    }
+    size_t from_length;
+    char *from = query_value(request, "from", &from_length);
+    char home[PATH_MAX];
+    file_browser_home(home);
+    if (from != NULL && from_length > 0 && from_length < PATH_MAX)
+        page = render_files_page(from, NULL, false, &length, unused, sizeof(unused), error);
+    if (page == NULL) page = render_files_page(home, NULL, false, &length, unused, sizeof(unused), error);
+    free(from);
+    if (page == NULL) {
+        if (send_missing_webroot_error(fd)) return;
+        send_text_error(fd, 400, "Bad Request", error, NULL);
+        return;
+    }
+    send_response(fd, 400, "Bad Request", "text/html; charset=utf-8", page, length, NULL);
+    free(page);
+}
+
 static void send_view_page(int fd, const char *path)
 {
     char error[256];
@@ -8332,11 +8490,15 @@ static void handle_request(int fd, const char *peer)
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/files") == 0) {
         size_t path_length = 0;
         char *path = query_value(&request, "path", &path_length);
-        if (path == NULL) path = strdup(MEDIA_ROOT);
+        if (path == NULL) {
+            char home[PATH_MAX];
+            file_browser_home(home);
+            path = strdup(home);
+        }
         if (path == NULL || path_length >= PATH_MAX) {
             send_text_errorf(fd, 400, "Bad Request", S_E_PATH_LONG_OR_INVALID);
         } else {
-            send_files_page(fd, path, NULL, false);
+            send_files_page_or_stay(fd, &request, path);
         }
         free(path);
     } else if (strcmp(request.method, "GET") == 0 && strcmp(request.path, "/view") == 0) {
