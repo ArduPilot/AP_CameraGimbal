@@ -23,9 +23,7 @@ static const struct ca_config_option gains[] = {{"Low gain", 0}, {"High gain", 1
 #endif
 #if APCAM_HAVE_PHOTO
 static const ca_config_option modes[] = {{"Photo",0}, {"Video",1},
-#if APCAM_HAVE_THERMAL || defined(CAMERA_APP_ZT30_DEV)
-    {"Survey",2},
-#endif
+    {"Survey",2}, // ground survey on thermal cameras, and the radar pattern elsewhere
 };
 #endif
 #define OPTIONS(name_, description_, op_, initial_, options_) \
@@ -134,7 +132,11 @@ static const struct ca_camera_parameter parameters[] = {
 #endif
 #if APCAM_HAVE_PHOTO && (APCAM_HAVE_THERMAL || defined(CAMERA_APP_ZT30_DEV))
     CONFIG("SURV_LENS", "Survey camera"),
+#endif
+#if CA_HAVE_RADAR
     CONFIG("SURV_PATTERN", "Survey pattern"),
+#endif
+#if APCAM_HAVE_PHOTO && (APCAM_HAVE_THERMAL || defined(CAMERA_APP_ZT30_DEV))
     CONFIG("SURV_AIM", "Survey aiming"),
     CONFIG("SURV_OVERLAP", "Overlap (%)"),
     CONFIG("SURV_FORE", "Forward distance (% AGL)"),
@@ -152,6 +154,10 @@ static const struct ca_camera_parameter parameters[] = {
     CONFIG("SURV_MIN_SPEED", "Minimum ground speed (m/s)"),
     CONFIG("SURV_TURN_DEG", "Turn threshold (deg)"),
 #endif
+#if CA_HAVE_RADAR
+    CONFIG("RADAR_RATE", "Radar yaw rate (deg/s, 0 = gimbal maximum)"),
+    CONFIG("SURV_AUTOSTART", "Start survey when armed"),
+#endif /* CA_HAVE_RADAR */
 #if APCAM_HAVE_RAW_THERMAL
     CONFIG("DET_ENABLE", "Enable detection"),
     CONFIG("DET_GAP", "Gap threshold (0.25 degC)"),

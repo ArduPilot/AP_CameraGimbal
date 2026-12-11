@@ -189,7 +189,7 @@ private:
     inline static constexpr ca_config_option survey_patterns[] = {
         {"both", CA_SURVEY_BOTH}, {"left_right", CA_SURVEY_LEFT_RIGHT}, {"fore_aft", CA_SURVEY_FORE_AFT},
         {"fore_only", CA_SURVEY_FORE_ONLY}, {"fore_wide", CA_SURVEY_FORE_WIDE},
-        {"port", CA_SURVEY_PORT}, {"starboard", CA_SURVEY_STARBOARD},
+        {"port", CA_SURVEY_PORT}, {"starboard", CA_SURVEY_STARBOARD}, {"radar", CA_SURVEY_RADAR},
     };
 
     inline static constexpr ca_config_option survey_aims[] = {
@@ -256,6 +256,8 @@ private:
         {"survey", "terrain_tol", Kind::Uint, offsetof(ca_config, survey.terrain_tol), sizeof(unsigned), NULL, 0, 1, 100, "SURV_TERR_TOL"},
         {"survey", "min_speed", Kind::Uint, offsetof(ca_config, survey.min_speed), sizeof(unsigned), NULL, 0, 1, 30, "SURV_MIN_SPEED"},
         {"survey", "turn_deg", Kind::Uint, offsetof(ca_config, survey.turn_deg), sizeof(unsigned), NULL, 0, 5, 45, "SURV_TURN_DEG"},
+        {"survey", "radar_rate", Kind::Uint, offsetof(ca_config, survey.radar_rate), sizeof(unsigned), NULL, 0, 0, 200, "RADAR_RATE"},
+        {"survey", "autostart", Kind::Bool, offsetof(ca_config, survey.autostart), sizeof(bool), NULL, 0, 0, 0, "SURV_AUTOSTART"},
 #if APCAM_HAVE_RAW_THERMAL
         {"detect", "enable", Kind::Bool, offsetof(ca_config, detect.enable), sizeof(bool), NULL, 0, 0, 0, "DET_ENABLE"},
         {"detect", "gap", Kind::Uint, offsetof(ca_config, detect.gap), sizeof(unsigned), NULL, 0, 4, 200, "DET_GAP"},

@@ -127,6 +127,7 @@ jobs:
         run: |
           make -C camera_app survey-test survey-lifecycle-test metadata-history-test terrain-test
           python3 sitl/test_survey_controls.py
+          python3 sitl/test_radar.py
       - name: Test Rate defaults and minimum-speed tracking
         run: |
           make -C camera_app tests/test_gimbal_rate

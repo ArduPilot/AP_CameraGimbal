@@ -211,6 +211,7 @@ enum string_id {
     S_SURV_FORE_WIDE,
     S_SURV_PORT,
     S_SURV_STARBOARD,
+    S_SURV_RADAR,
     S_SURV_AIM,
     S_SURV_AIM_HELP,
     S_SURV_AIM_ROWS,
@@ -250,6 +251,10 @@ enum string_id {
     S_SURV_MIN_SPEED_HELP,
     S_SURV_TURN_DEG,
     S_SURV_TURN_DEG_HELP,
+    S_RADAR_RATE,
+    S_RADAR_RATE_HELP,
+    S_SURV_AUTOSTART,
+    S_SURV_AUTOSTART_HELP,
     S_PARAMS_DETECT,
     S_DET_ENABLE,
     S_DET_ENABLE_HELP,
@@ -1047,7 +1052,7 @@ static constexpr Translations translations = [] {
     result[S_CAL_RESULT] = {"Held-out centre and corners (median / p90, m)", "验证集中心与角点（中位数 / P90，米）", "検証用の中心と四隅（中央値 / P90、m）"};
     result[S_PARAMS_SURVEY] = {"Survey", "Survey", "Survey"};
     result[S_SURV_PATTERN] = {"Survey pattern", "Survey pattern", "Survey pattern"};
-    result[S_SURV_PATTERN_HELP] = {"Fore-only uses three forward views. Fore-wide uses three fore views which straddle the centre line. Left/right and fore/aft use two views. Port and starboard scan fore to aft along one side. Both uses the full nine-view grid.", "Fore-only uses three forward views. Fore-wide uses three fore views which straddle the centre line. Left/right and fore/aft use two views. Port and starboard scan fore to aft along one side. Both uses the full nine-view grid.", "Fore-only uses three forward views. Fore-wide uses three fore views which straddle the centre line. Left/right and fore/aft use two views. Port and starboard scan fore to aft along one side. Both uses the full nine-view grid."};
+    result[S_SURV_PATTERN_HELP] = {"Fore-only uses three forward views. Fore-wide uses three fore views which straddle the centre line. Left/right and fore/aft use two views. Port and starboard scan fore to aft along one side. Both uses the full nine-view grid. Radar ignores the ground grid and sweeps the gimbal between its yaw limits with pitch level; it needs no position or terrain.", "Fore-only uses three forward views. Fore-wide uses three fore views which straddle the centre line. Left/right and fore/aft use two views. Port and starboard scan fore to aft along one side. Both uses the full nine-view grid. Radar ignores the ground grid and sweeps the gimbal between its yaw limits with pitch level; it needs no position or terrain.", "Fore-only uses three forward views. Fore-wide uses three fore views which straddle the centre line. Left/right and fore/aft use two views. Port and starboard scan fore to aft along one side. Both uses the full nine-view grid. Radar ignores the ground grid and sweeps the gimbal between its yaw limits with pitch level; it needs no position or terrain."};
     result[S_SURV_BOTH] = {"Both (nine views)", "Both (nine views)", "Both (nine views)"};
     result[S_SURV_LEFT_RIGHT] = {"Left/right only", "Left/right only", "Left/right only"};
     result[S_SURV_FORE_AFT] = {"Fore/aft only", "Fore/aft only", "Fore/aft only"};
@@ -1055,6 +1060,7 @@ static constexpr Translations translations = [] {
     result[S_SURV_FORE_WIDE] = {"Fore wide (fore_left, fore_centre, fore_right)", "Fore wide (fore_left, fore_centre, fore_right)", "Fore wide (fore_left, fore_centre, fore_right)"};
     result[S_SURV_PORT] = {"Port side (fore-left, left, rear-left)", "Port side (fore-left, left, rear-left)", "Port side (fore-left, left, rear-left)"};
     result[S_SURV_STARBOARD] = {"Starboard side (fore-right, right, rear-right)", "Starboard side (fore-right, right, rear-right)", "Starboard side (fore-right, right, rear-right)"};
+    result[S_SURV_RADAR] = {"Radar (sweep the gimbal limit to limit in yaw, level pitch)", "Radar (sweep the gimbal limit to limit in yaw, level pitch)", "Radar (sweep the gimbal limit to limit in yaw, level pitch)"};
     result[S_SURV_AIM] = {"Survey aiming", "Survey aiming", "Survey aiming"};
     result[S_SURV_AIM_HELP] = {"Fixed ground rows revisit the same ground from several views. Ahead of aircraft keeps each view a constant distance from the aircraft.", "Fixed ground rows revisit the same ground from several views. Ahead of aircraft keeps each view a constant distance from the aircraft.", "Fixed ground rows revisit the same ground from several views. Ahead of aircraft keeps each view a constant distance from the aircraft."};
     result[S_SURV_AIM_ROWS] = {"Fixed ground rows", "Fixed ground rows", "Fixed ground rows"};
@@ -1094,6 +1100,10 @@ static constexpr Translations translations = [] {
     result[S_SURV_MIN_SPEED_HELP] = {"Wait below this speed; resume 2 m/s above it after a straight-flight settling period.", "Wait below this speed; resume 2 m/s above it after a straight-flight settling period.", "Wait below this speed; resume 2 m/s above it after a straight-flight settling period."};
     result[S_SURV_TURN_DEG] = {"Turn threshold (deg)", "Turn threshold (deg)", "Turn threshold (deg)"};
     result[S_SURV_TURN_DEG_HELP] = {"Start a new ground grid after course changes this far from the current leg.", "Start a new ground grid after course changes this far from the current leg.", "Start a new ground grid after course changes this far from the current leg."};
+    result[S_RADAR_RATE] = {"Radar yaw rate (deg/s, 0 = gimbal maximum)", "Radar yaw rate (deg/s, 0 = gimbal maximum)", "Radar yaw rate (deg/s, 0 = gimbal maximum)"};
+    result[S_RADAR_RATE_HELP] = {"Yaw rate of Radar mode, which sweeps the camera between its yaw limits. 0 uses the gimbal maximum; larger values are limited to it.", "Yaw rate of Radar mode, which sweeps the camera between its yaw limits. 0 uses the gimbal maximum; larger values are limited to it.", "Yaw rate of Radar mode, which sweeps the camera between its yaw limits. 0 uses the gimbal maximum; larger values are limited to it."};
+    result[S_SURV_AUTOSTART] = {"Start survey when armed", "Start survey when armed", "Start survey when armed"};
+    result[S_SURV_AUTOSTART_HELP] = {"Start Survey, including the radar pattern, automatically when the vehicle arms, and stop it when the vehicle disarms. Needs the gimbal handed over by the flight controller, like Start survey. Applies on Save.", "Start Survey, including the radar pattern, automatically when the vehicle arms, and stop it when the vehicle disarms. Needs the gimbal handed over by the flight controller, like Start survey. Applies on Save.", "Start Survey, including the radar pattern, automatically when the vehicle arms, and stop it when the vehicle disarms. Needs the gimbal handed over by the flight controller, like Start survey. Applies on Save."};
     result[S_PARAMS_DETECT] = {"Detection", "检测", "検出"};
     result[S_DET_ENABLE] = {"Enable detection", "启用检测", "検出を有効化"};
     result[S_DET_ENABLE_HELP] = {"Run the thermal hotspot detector on raw thermal frames.", "对原始热成像帧运行热点检测器。", "生サーマルフレームで熱源検出を実行します。"};
