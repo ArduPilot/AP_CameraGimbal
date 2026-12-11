@@ -379,6 +379,11 @@ int main(int argc, char **argv)
     write_config(fd, "[stream.main]\nalias = \"\"\n[stream.sub]\nalias = sub-1.264\n");
     assert(ca_config_load(&config, path, error, sizeof(error)) == 0);
     assert(config.main_alias[0] == '\0' && strcmp(config.sub_alias, "sub-1.264") == 0);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    assert(fd >= 0);
+    write_config(fd, "[stream.main]\nalias = stream=1\n[stream.sub]\nalias = stream=2\n"); /* the SkyDroid names */
+    assert(ca_config_load(&config, path, error, sizeof(error)) == 0);
+    assert(strcmp(config.main_alias, "stream=1") == 0 && strcmp(config.sub_alias, "stream=2") == 0);
     const char *invalid_alias[] = {"[stream.main]\nalias = a/b\n", "[stream.main]\nalias = \"a b\"\n",
                                    "[stream.sub]\nalias = ../video1\n"};
     for (size_t i = 0; i < sizeof(invalid_alias) / sizeof(invalid_alias[0]); i++) {

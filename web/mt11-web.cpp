@@ -785,6 +785,10 @@ static const struct parameter replacement_parameters[] = {
     {"sub_bitrate", "stream.sub", "bitrate_kbps", S_P_SUB_BITRATE, S_H_STREAM_BITRATE,
      PARAM_INTEGER, 128, 8000, 1, NULL, 0},
 #endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    {"sub_frame_rate", "stream.sub", "frame_rate", S_P_SUB_FPS, S_H_SUB_FPS,
+     PARAM_INTEGER, APCAM_MAIN_FPS_MIN, APCAM_FRAME_RATE, 1, NULL, 0},
+#endif
     {"sub_codec", "stream.sub", "codec", S_P_SUB_CODEC, S_H_SUB_CODEC,
      PARAM_ENUM, 0, 0, 0, replacement_codec_options, sizeof(replacement_codec_options) / sizeof(replacement_codec_options[0])},
     {"main_alias", "stream.main", "alias", S_P_MAIN_ALIAS, S_H_MAIN_ALIAS,
@@ -799,6 +803,14 @@ static const struct parameter replacement_parameters[] = {
      TARGET_TEXT(S_H_RECORDING_RESOLUTION_MT11, S_H_RECORDING_RESOLUTION_A8),
      PARAM_ENUM, 0, 0, 0, recording_resolution_options,
      sizeof(recording_resolution_options) / sizeof(recording_resolution_options[0])},
+#if APCAM_HAVE_RECORD_BITRATE
+    {"record_bitrate", "recording", "bitrate_kbps", S_P_RECORD_BITRATE, S_H_RECORD_BITRATE,
+     PARAM_INTEGER, APCAM_RECORD_BITRATE_MIN_KBPS, APCAM_RECORD_BITRATE_MAX_KBPS, 1, NULL, 0},
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    {"record_fps", "recording", "frame_rate", S_P_RECORD_FPS, S_H_RECORD_FPS,
+     PARAM_INTEGER, APCAM_RECORD_FPS_MIN, APCAM_RECORD_FPS_MAX, 1, NULL, 0},
+#endif
     {"autorecord", "recording", "autorecord", S_P_AUTORECORD, S_H_AUTORECORD_APP,
      PARAM_ENUM, 0, 0, 0, autorecord_options, 3},
 #if APCAM_HAVE_PHOTO_RESOLUTION
@@ -1019,18 +1031,28 @@ static const char *replacement_defaults[] = {
     APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_BITRATE_KBPS),
 #endif
 #if APCAM_HAVE_VIDEO_FRAME_RATE
-    APCAM_STRING_VALUE(APCAM_FRAME_RATE),
+    APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_FPS),
 #endif
     APCAM_RESOLUTION_NAME(APCAM_DEFAULT_SUB_RESOLUTION),
 #if APCAM_HAVE_SUB_BITRATE
     APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_BITRATE_KBPS),
+#endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS),
 #endif
     "h264",
     APCAM_DEFAULT_MAIN_ALIAS, APCAM_DEFAULT_SUB_ALIAS,
 #if APCAM_TARGET == APCAM_TARGET_MT11
     "h265",
 #endif
-    APCAM_RESOLUTION_NAME(APCAM_DEFAULT_RECORDING_RESOLUTION), "false",
+    APCAM_RESOLUTION_NAME(APCAM_DEFAULT_RECORDING_RESOLUTION),
+#if APCAM_HAVE_RECORD_BITRATE
+    APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS),
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_FPS),
+#endif
+    "false",
 #if APCAM_HAVE_PHOTO_RESOLUTION
     "video",
 #endif
@@ -2401,7 +2423,7 @@ static bool valid_text_parameter(const struct parameter *parameter,
         return apcam_ipv4_prefix(text, &address, &prefix);
     }
     if (!strcmp(parameter->key, "alias")) /* one RTSP path segment */
-        return strspn(text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == length;
+        return strspn(text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-=") == length;
     if (strcmp(parameter->section, "support_proxy") == 0) {
         for (size_t i = 0; i < length; i++) {
             unsigned char c = (unsigned char)text[i];

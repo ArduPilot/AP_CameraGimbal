@@ -53,6 +53,14 @@
 #ifndef APCAM_HAVE_SUB_BITRATE
 #define APCAM_HAVE_SUB_BITRATE 0
 #endif
+/* VIDEO_SUB_FPS ([stream.sub] frame_rate): the sub (thermal) stream's rate, for
+ * both its live stream and its recording. Defaults to APCAM_DEFAULT_SUB_FPS. */
+#ifndef APCAM_HAVE_SUB_FRAME_RATE
+#define APCAM_HAVE_SUB_FRAME_RATE 0
+#endif
+#ifndef APCAM_DEFAULT_SUB_FPS
+#define APCAM_DEFAULT_SUB_FPS APCAM_FRAME_RATE
+#endif
 /* Main stream encoder settings. A target opts in to each separately:
  *   APCAM_HAVE_VIDEO_BITRATE     VIDEO_MAIN_KBPS    ([stream.main] bitrate_kbps)
  *   APCAM_HAVE_VIDEO_FRAME_RATE  VIDEO_MAIN_FPS     ([stream.main] frame_rate)
@@ -73,6 +81,38 @@
 #endif
 #ifndef APCAM_HAVE_VIDEO_FRAME_RATE
 #define APCAM_HAVE_VIDEO_FRAME_RATE 0
+#endif
+/* The frame rate the setting starts at, when it should be lower than APCAM_FRAME_RATE. */
+#ifndef APCAM_DEFAULT_MAIN_FPS
+#define APCAM_DEFAULT_MAIN_FPS APCAM_FRAME_RATE
+#endif
+/* A target that records at a different quality from its live stream opts in to
+ * REC_MAIN_KBPS ([recording] bitrate_kbps). */
+#ifndef APCAM_HAVE_RECORD_BITRATE
+#define APCAM_HAVE_RECORD_BITRATE 0
+#endif
+#ifndef APCAM_DEFAULT_RECORD_BITRATE_KBPS
+#define APCAM_DEFAULT_RECORD_BITRATE_KBPS 12000
+#endif
+#ifndef APCAM_RECORD_BITRATE_MIN_KBPS
+#define APCAM_RECORD_BITRATE_MIN_KBPS 2000
+#endif
+#ifndef APCAM_RECORD_BITRATE_MAX_KBPS
+#define APCAM_RECORD_BITRATE_MAX_KBPS 40000
+#endif
+/* REC_MAIN_FPS ([recording] frame_rate) caps the recording frame rate. Lowering it
+ * leaves the video encoder more headroom for the other streams. */
+#ifndef APCAM_HAVE_RECORD_FPS
+#define APCAM_HAVE_RECORD_FPS 0
+#endif
+#ifndef APCAM_RECORD_FPS_MIN
+#define APCAM_RECORD_FPS_MIN 5
+#endif
+#ifndef APCAM_RECORD_FPS_MAX
+#define APCAM_RECORD_FPS_MAX 30
+#endif
+#ifndef APCAM_DEFAULT_RECORD_FPS
+#define APCAM_DEFAULT_RECORD_FPS APCAM_RECORD_FPS_MAX
 #endif
 #ifndef APCAM_DEFAULT_MAIN_BITRATE_KBPS
 #define APCAM_DEFAULT_MAIN_BITRATE_KBPS 4096

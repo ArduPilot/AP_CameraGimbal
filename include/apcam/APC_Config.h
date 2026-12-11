@@ -342,9 +342,24 @@ private:
          sizeof(((struct ca_config *)0)->sub_resolution), sub_resolution_options,
          sizeof(sub_resolution_options) / sizeof(sub_resolution_options[0]), 0, 0, "VIDEO_SUB_RES"},
 #endif
+#if APCAM_HAVE_RECORD_BITRATE
+        {"recording", "bitrate_kbps", Kind::Uint, offsetof(struct ca_config, record_bitrate_kbps),
+         sizeof(((struct ca_config *)0)->record_bitrate_kbps), NULL, 0U,
+         APCAM_RECORD_BITRATE_MIN_KBPS, APCAM_RECORD_BITRATE_MAX_KBPS, "REC_MAIN_KBPS"},
+#endif
+#if APCAM_HAVE_RECORD_FPS
+        {"recording", "frame_rate", Kind::Uint, offsetof(struct ca_config, record_frame_rate),
+         sizeof(((struct ca_config *)0)->record_frame_rate), NULL, 0U,
+         APCAM_RECORD_FPS_MIN, APCAM_RECORD_FPS_MAX, "REC_MAIN_FPS"},
+#endif
 #if APCAM_HAVE_SUB_BITRATE
         {"stream.sub", "bitrate_kbps", Kind::Uint, offsetof(struct ca_config, sub_bitrate_kbps),
          sizeof(((struct ca_config *)0)->sub_bitrate_kbps), NULL, 0U, 128, 8000, "VIDEO_SUB_KBPS"},
+#endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+        {"stream.sub", "frame_rate", Kind::Uint, offsetof(struct ca_config, sub_frame_rate),
+         sizeof(((struct ca_config *)0)->sub_frame_rate), NULL, 0U,
+         APCAM_MAIN_FPS_MIN, APCAM_FRAME_RATE, "VIDEO_SUB_FPS"},
 #endif
         {"stream.sub", "codec", Kind::Enum, offsetof(struct ca_config, sub_codec),
          sizeof(((struct ca_config *)0)->sub_codec), codec_options,
@@ -593,7 +608,9 @@ private:
                 strcmp(field->key, "network_interface") == 0 || strcmp(field->key, "interface") == 0) {
                 for (size_t i = 0; i < length; i++) {
                     unsigned char c = (unsigned char)value[i];
-                    if (!isalnum(c) && c != '.' && c != '-' && c != '_') return -1;
+                    /* an alias is one RTSP path segment; '=' allows the SkyDroid names such as stream=1 */
+                    if (!isalnum(c) && c != '.' && c != '-' && c != '_' &&
+                        !(c == '=' && strcmp(field->key, "alias") == 0)) return -1;
                 }
             }
             if (length != 0U && (strcmp(field->key, "network_gateway") == 0 || strcmp(field->key, "gateway") == 0)) {

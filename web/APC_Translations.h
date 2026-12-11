@@ -144,12 +144,24 @@ enum string_id {
     S_P_SUB_BITRATE,
     S_H_STREAM_BITRATE,
 #endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    S_P_SUB_FPS,
+    S_H_SUB_FPS,
+#endif
     S_P_MAIN_BITRATE,
     S_H_MAIN_BITRATE,
 #endif
 #if APCAM_HAVE_VIDEO_FRAME_RATE
     S_P_MAIN_FPS,
     S_H_MAIN_FPS,
+#endif
+#if APCAM_HAVE_RECORD_BITRATE
+    S_P_RECORD_BITRATE,
+    S_H_RECORD_BITRATE,
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    S_P_RECORD_FPS,
+    S_H_RECORD_FPS,
 #endif
 #if APCAM_HAVE_PHOTO_RESOLUTION
     S_P_PHOTO_RESOLUTION,
@@ -950,9 +962,16 @@ static constexpr Translations translations = [] {
 #if APCAM_HAVE_VIDEO_BITRATE
     result[S_P_MAIN_BITRATE] = {"Main RTSP bitrate (kbps)", "主 RTSP 流码率 (kbps)", "メイン RTSP ビットレート (kbps)"};
 #if APCAM_HAVE_SUB_BITRATE
-    result[S_P_SUB_BITRATE] = {"Secondary RTSP bitrate (kbps)", "次 RTSP 流码率 (kbps)", "サブ RTSP ビットレート (kbps)"};
+    result[S_P_SUB_BITRATE] = {"Sub RTSP bitrate (kbps)", "子 RTSP 流码率 (kbps)", "サブ RTSP ビットレート (kbps)"};
     result[S_H_STREAM_BITRATE] = {"Encoder bitrate for this stream and its recording.", "此视频流及其录像的编码码率。", "このストリームと録画のエンコーダービットレート。"};
+#if APCAM_HAVE_RECORD_BITRATE
+    /* the RGB recording has its own bitrate; only the thermal stream shares one with its recording */
+    result[S_H_MAIN_BITRATE] = {"Encoder bitrate for the RGB live stream. The RGB recording has its own bitrate (Recording bitrate).",
+                                "RGB 实时流的编码码率。RGB 录像使用单独的码率（录像码率）。",
+                                "RGB ライブストリームのエンコーダービットレート。RGB 録画には別のビットレート（録画ビットレート）があります。"};
+#else
     result[S_H_MAIN_BITRATE] = result[S_H_STREAM_BITRATE];
+#endif
 #elif defined(CAMERA_APP_ZT30_DEV)
     /* the native ZT30 sets the RGB stream only, at start-up; recordings keep their own rate */
     result[S_H_MAIN_BITRATE] = {
@@ -975,12 +994,45 @@ static constexpr Translations translations = [] {
 #if APCAM_HAVE_VIDEO_FRAME_RATE
     result[S_P_MAIN_FPS] = {"Main RTSP frame rate (fps)", "主 RTSP 流帧率 (fps)", "メイン RTSP フレームレート (fps)"};
     result[S_H_MAIN_FPS] = {
-        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps; default " APCAM_STRING_VALUE(APCAM_FRAME_RATE)
-            ", the highest rate this camera supports. Applies after the camera app restarts.",
-        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps，默认 " APCAM_STRING_VALUE(APCAM_FRAME_RATE)
-            "，为本相机支持的最高帧率。重启相机程序后生效。",
-        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps、初期値 " APCAM_STRING_VALUE(APCAM_FRAME_RATE)
-            "（このカメラが対応する最高値）。カメラアプリの再起動後に反映されます。"};
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps; default " APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_FPS)
+            ". Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps，默认 " APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_FPS)
+            "。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps、初期値 " APCAM_STRING_VALUE(APCAM_DEFAULT_MAIN_FPS)
+            "。カメラアプリの再起動後に反映されます。"};
+#endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    result[S_P_SUB_FPS] = {"Sub RTSP frame rate (fps)", "子 RTSP 流帧率 (fps)", "サブ RTSP フレームレート (fps)"};
+    result[S_H_SUB_FPS] = {
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps; default "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS) ". Applies to this stream's live view and its recording. A lower rate "
+            "reduces the encoder load. Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps，默认 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS) "。同时作用于该视频流的实时画面和录像。较低的帧率可降低编码负载。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_MAIN_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_FRAME_RATE) " fps、初期値 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_SUB_FPS) "。このストリームのライブ映像と録画の両方に適用されます。低くするとエンコーダー負荷が下がります。カメラアプリの再起動後に反映されます。"};
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    result[S_P_RECORD_FPS] = {"Recording frame rate (fps)", "录像帧率 (fps)", "録画フレームレート (fps)"};
+    result[S_H_RECORD_FPS] = {
+        APCAM_STRING_VALUE(APCAM_RECORD_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_RECORD_FPS_MAX) " fps; default "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_FPS) ". A lower rate leaves the video encoder more room for the live and "
+            "thermal streams. Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_RECORD_FPS_MIN) "–" APCAM_STRING_VALUE(APCAM_RECORD_FPS_MAX) " fps，默认 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_FPS) "。较低的帧率可为实时流和热成像流留出更多编码余量。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_RECORD_FPS_MIN) "～" APCAM_STRING_VALUE(APCAM_RECORD_FPS_MAX) " fps、初期値 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_FPS) "。低くすると、ライブ映像と熱画像のエンコーダー余裕が増えます。カメラアプリの再起動後に反映されます。"};
+#endif
+#if APCAM_HAVE_RECORD_BITRATE
+    result[S_P_RECORD_BITRATE] = {"Recording bitrate (kbps)", "录像码率 (kbps)", "録画ビットレート (kbps)"};
+    result[S_H_RECORD_BITRATE] = {
+        APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "–" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps; default "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) ". Recordings use the full capture size and frame rate. "
+            "Applies after the camera app restarts.",
+        APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "–" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps，默认 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。录像使用完整的采集分辨率和帧率。重启相机程序后生效。",
+        APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "～" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps、初期値 "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。録画は撮像時の解像度とフレームレートで行います。カメラアプリの再起動後に反映されます。"};
 #endif
 #if APCAM_HAVE_PHOTO_RESOLUTION
     result[S_P_PHOTO_RESOLUTION] = {"Photo resolution", "照片分辨率", "写真の解像度"};
@@ -1142,7 +1194,7 @@ static constexpr Translations translations = [] {
     result[S_P_SUB_CODEC] = {"Sub RTSP codec", "子 RTSP 流编码格式", "サブ RTSP コーデック"};
     result[S_H_SUB_CODEC] = {"Codec of rtsp://CAMERA:8554/video2.", "rtsp://CAMERA:8554/video2 的编码格式。", "rtsp://CAMERA:8554/video2 のコーデック。"};
     result[S_P_MAIN_ALIAS] = {"Main RTSP alias", "主 RTSP 流别名", "メイン RTSP エイリアス"};
-    result[S_H_MAIN_ALIAS] = {"Extra path serving the same stream as /video1, for example the vendor's main.264. The configured name stays available. For .264/.265, the other suffix also works if free, regardless of codec. Letters, digits, dot, dash and underscore; blank for none.", "以另一路径提供与 /video1 相同的视频流，例如厂商的 main.264。配置的路径始终保留。对于 .264 或 .265，无论编码格式如何，另一后缀的路径若未被占用也可使用。仅限字母、数字、点、连字符和下划线；留空则不提供。", "/video1 と同じストリームを別のパス名でも提供します（例: メーカー標準の main.264）。設定したパス名はそのまま使えます。拡張子が .264 または .265 の場合、コーデックにかかわらず、もう一方の拡張子のパスも空いていれば使えます。英数字、ドット、ハイフン、アンダースコアのみ。空欄で無効。"};
+    result[S_H_MAIN_ALIAS] = {"Extra path serving the same stream as /video1, for example the vendor's main.264. The configured name stays available. For .264/.265, the other suffix also works if free, regardless of codec. Letters, digits, dot, dash, underscore and equals; blank for none.", "以另一路径提供与 /video1 相同的视频流，例如厂商的 main.264。配置的路径始终保留。对于 .264 或 .265，无论编码格式如何，另一后缀的路径若未被占用也可使用。仅限字母、数字、点、连字符、下划线和等号；留空则不提供。", "/video1 と同じストリームを別のパス名でも提供します（例: メーカー標準の main.264）。設定したパス名はそのまま使えます。拡張子が .264 または .265 の場合、コーデックにかかわらず、もう一方の拡張子のパスも空いていれば使えます。英数字、ドット、ハイフン、アンダースコア、イコールのみ。空欄で無効。"};
     result[S_P_SUB_ALIAS] = {"Sub RTSP alias", "子 RTSP 流别名", "サブ RTSP エイリアス"};
     result[S_H_SUB_ALIAS] = {"Extra path serving the same stream as /video2; blank for none.", "以另一路径提供与 /video2 相同的视频流；留空则不提供。", "/video2 と同じストリームを別のパス名でも提供します。空欄で無効。"};
     result[S_H_BRIGHTNESS_MT11] = {"Visible-camera ISP brightness, applied to both RGB sensors.", "可见光相机 ISP 亮度，同时应用于两个 RGB 传感器。", "可視光カメラの ISP の明るさ。両方の RGB センサーに適用されます。"};

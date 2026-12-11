@@ -264,8 +264,17 @@ struct ca_config {
 #if defined(APCAM_HAVE_VIDEO_BITRATE) && APCAM_HAVE_VIDEO_BITRATE
     unsigned main_bitrate_kbps;
 #endif
+#if defined(APCAM_HAVE_RECORD_BITRATE) && APCAM_HAVE_RECORD_BITRATE
+    unsigned record_bitrate_kbps;
+#endif
+#if defined(APCAM_HAVE_RECORD_FPS) && APCAM_HAVE_RECORD_FPS
+    unsigned record_frame_rate;
+#endif
 #if defined(APCAM_HAVE_SUB_BITRATE) && APCAM_HAVE_SUB_BITRATE
     unsigned sub_bitrate_kbps;
+#endif
+#if defined(APCAM_HAVE_SUB_FRAME_RATE) && APCAM_HAVE_SUB_FRAME_RATE
+    unsigned sub_frame_rate;
 #endif
 #if defined(APCAM_HAVE_VIDEO_FRAME_RATE) && APCAM_HAVE_VIDEO_FRAME_RATE
     unsigned main_frame_rate;
