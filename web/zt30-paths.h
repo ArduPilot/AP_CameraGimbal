@@ -6,6 +6,11 @@
 #ifndef MEDIA_ROOT
 #define MEDIA_ROOT "/mnt"
 #endif
+/* The flight logs are in RAM, in a folder of the run directory (which also holds the session and lock files), so the
+ * Files page lists that folder as well as the media. */
+#ifndef FILE_BROWSER_ROOT
+#define FILE_BROWSER_ROOT "/mnt:/tmp/apcg-zt30/logs"
+#endif
 #ifndef REPLACEMENT_CONFIG_PATH
 #define REPLACEMENT_CONFIG_PATH APP_DIR "/camera.ini"
 #endif

@@ -134,6 +134,11 @@
 #ifndef MEDIA_ROOT
 #define MEDIA_ROOT "/mnt/mmc"
 #endif
+/* The flight logs are in /mnt/logs, outside the media's SD card, so the Files page lists both. The simulator's media
+ * folder is elsewhere, so it keeps the whole of that. */
+#if !defined(FILE_BROWSER_ROOT) && !defined(MT11_WEB_SITL) && !defined(WEB_PORTABLE_SITL)
+#define FILE_BROWSER_ROOT "/mnt/mmc:/mnt/logs"
+#endif
 #ifndef CAPTURE_ROOT
 #define CAPTURE_ROOT MEDIA_ROOT "/DCIM/capture"
 #endif

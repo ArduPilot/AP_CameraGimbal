@@ -250,7 +250,7 @@ try:
     google_start(csrf)
     for name in (rclone_config, state_file):
         status, body = request("GET", "/file?download=1&path=" + urllib.parse.quote(str(name)))
-        assert status == 403 and "dev-code" not in body and "token" not in body, (name, status, body[:200])
+        assert status in (403, 404) and "dev-code" not in body and "token" not in body, (name, status, body[:200])
     assert post("/upload-google-cancel", csrf, attempt=attempt) == {"state": "none"}
 
     # Google refuses the firmware's client: its reason is shown.
