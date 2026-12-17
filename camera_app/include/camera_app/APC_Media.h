@@ -6,6 +6,7 @@
 #if APCAM_HAVE_OPTICAL_FLOW
 #include "camera_app/APC_OpticalFlow.h"
 #endif
+#include "camera_app/landing.h"
 
 // Stable owner used by protocol callbacks while the underlying image pipeline
 // changes. Diagnostic workers are joined before replacement and destruction.
@@ -59,6 +60,16 @@ public:
     int get_thermal_palette(uint8_t *palette);
     int set_thermal_palette(uint8_t palette);
     int set_inverted(bool inverted);
+    APC_Landing &landing() { return _landing; }
+    void landing_update(ca_backend *gimbal, const ca_landing_config &config) {
+#ifdef CA_HAVE_APRILTAG
+        auto selected=config;
+        if(side_by_side()) selected.enabled=false;
+        _landing.update(_backend.get(),gimbal,hfov(thermal_main()),selected);
+#else
+        (void)gimbal; (void)config;
+#endif
+    }
     APC_Tracking &tracking() { return _tracking; }
 #if APCAM_HAVE_OPTICAL_FLOW
     APC_OpticalFlow &optical_flow() { return _flow; }
@@ -88,6 +99,7 @@ private:
 #if APCAM_HAVE_OPTICAL_FLOW
     APC_OpticalFlow _flow;
 #endif
+    APC_Landing _landing;
     ca_media_config _config {};
     bool _inverted = false;
     uint8_t _cached_gain = 0, _cached_palette = 0;
