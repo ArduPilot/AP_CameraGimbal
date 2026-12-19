@@ -19,6 +19,7 @@
 #define APCAM_HAVE_THERMAL 1
 #define APCAM_HAVE_THERMAL_GAIN 1
 #define APCAM_HAVE_LIDAR 1
+#define APCAM_LIDAR_MAVLINK 1 // send each range as DISTANCE_SENSOR
 #define APCAM_LIDAR_MIN_CM 100 // the shortest range seen is 1.3 m
 #define APCAM_LIDAR_MAX_CM 65535 // the limit of DISTANCE_SENSOR
 #define APCAM_ZOOM_NATIVE_RATE 0
