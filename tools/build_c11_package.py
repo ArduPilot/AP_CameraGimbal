@@ -15,7 +15,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 APP_TAG = b'APCAM-C11-APP3\n'
 ZIP_TAG = b'APCAM-C11-ZIP3\n'
-STOCK_APP_SHA256 = 'ace36198085841b74531f507c738f2726e7fb439d5fc186f4bbb567cc6ab3a97'
+# The stock appfs images this packager can rebuild, by SHA-256: 0.3.6 and 0.3.8 (same kernel and rootfs).
+STOCK_APP_SHA256 = {
+    'ace36198085841b74531f507c738f2726e7fb439d5fc186f4bbb567cc6ab3a97': '0.3.6',
+    '336488c648fd5398a0c742da92e998cb43258d42fad86180bd530dfc4b902b3a': '0.3.8',
+}
 FLASH_IMAGE = 'appfs.jffs2.nor.bin.raw'
 APP_BYTES = 0x730000
 
@@ -44,8 +48,8 @@ def application(version, camera_app):
 
 
 def stock_image(appfs, temp, record):
-    if hashlib.sha256(appfs.read_bytes()).hexdigest() != STOCK_APP_SHA256:
-        raise ValueError('expected the original C11 0.3.6 appfs image')
+    if hashlib.sha256(appfs.read_bytes()).hexdigest() not in STOCK_APP_SHA256:
+        raise ValueError('expected the original C11 0.3.6 or 0.3.8 appfs image')
     tree = temp / 'app'
     subprocess.run(['jefferson', str(appfs), '-d', str(tree)], check=True, stdout=subprocess.DEVNULL)
     ap = tree / 'ap'

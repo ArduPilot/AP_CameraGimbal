@@ -8,7 +8,7 @@ export CAMERA_APP_READY_PATH=/tmp/camera-app.ready
 export CAMERA_APP_RTSP_PORT=554
 # The vendor process owns the sensor until the application slot starts.
 killall -9 sky_ipc 2>/dev/null
-# On 0.3.6 sky_ipc leaves its RTSP listening socket open in the FTP helper.
+# On 0.3.6 (and possibly later) sky_ipc leaves its RTSP listening socket open in the FTP helper.
 # Relaunch just that helper with its original argument vector and clean fds.
 ftp=$(netstat -lntp 2>/dev/null | awk '$4 ~ /:554$/ && $7 ~ /\/tcpsvd$/ {split($7,p,"/"); print p[1]; exit}')
 if [ -n "$ftp" ] && cp "/proc/$ftp/cmdline" /tmp/c11-ftp.args; then

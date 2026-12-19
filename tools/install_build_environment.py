@@ -23,6 +23,12 @@ TOOLCHAINS = {
            'https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2020.02-2.tar.bz2',
            '72993db0eb4b1d0f9896200eb6645e02affe039009d41749418082004a554fbc',
            'arm-linux-'),
+    # The camera runs glibc 2.35 (pthread and dl are inside libc), so the C11 is built with
+    # the matching toolchain rather than the older A8 one.
+    'c11': ('armv7-eabihf--glibc--stable-2022.08-1',
+            'https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2022.08-1.tar.bz2',
+            '64329b3e72350ceda65997368395a945ef83769013d82414dc5f2021c33f2d44',
+            'arm-linux-'),
     'z1mini': ('gcc-arm-10.2-2020.11-x86_64-arm-none-linux-gnueabihf',
                'https://developer.arm.com/-/media/Files/downloads/gnu-a/10.2-2020.11/binrel/gcc-arm-10.2-2020.11-x86_64-arm-none-linux-gnueabihf.tar.xz',
                '102825ae56c9e00142d06f35d2bdd3299edb6060e84a275a25b095e66fd3fc2a',
@@ -97,8 +103,8 @@ def main():
     parser.add_argument('--skip-system', action='store_true')
     parser.add_argument('--with-tool-build-deps', action='store_true',
                         help='also install prerequisites for rebuilding the prebuilt MT11 tools')
-    parser.add_argument('--targets', nargs='+', choices=['mt11', 'a8', 'zr10', 'zt30', 'z1mini'],
-                        default=['mt11', 'a8', 'zr10', 'zt30', 'z1mini'])
+    parser.add_argument('--targets', nargs='+', choices=['mt11', 'a8', 'c11', 'zr10', 'zt30', 'z1mini'],
+                        default=['mt11', 'a8', 'c11', 'zr10', 'zt30', 'z1mini'])
     args = parser.parse_args()
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
         parser.error('Hardware toolchains require x86_64 Linux; see windows/ for Windows SITL')
@@ -129,6 +135,8 @@ def main():
             settings['A8_CROSS_COMPILE'] = compiler
         if 'zt30' in args.targets:
             settings['ZT30_CROSS_COMPILE'] = compiler
+    if 'c11' in args.targets:
+        settings['C11_CROSS_COMPILE'] = toolchain('c11')
     if 'zr10' in args.targets:
         run('sh', 'tools/bootstrap_zr10_toolchain.sh')
     if 'z1mini' in args.targets:
