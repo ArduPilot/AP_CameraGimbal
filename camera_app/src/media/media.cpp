@@ -356,6 +356,10 @@ int APC_Media::configure(const struct ca_config *settings)
     if (_backend && settings && (settings->main_resolution != running.main_resolution ||
         settings->main_codec != running.main_codec ||
         settings->sub_codec != running.sub_codec || settings->main_bitrate_kbps != running.main_bitrate_kbps ||
+        settings->main_frame_rate != running.main_frame_rate ||
+        settings->record_bitrate_kbps != running.record_bitrate_kbps ||
+        settings->record_frame_rate != running.record_frame_rate ||
+        settings->sub_frame_rate != running.sub_frame_rate ||
         settings->sub_bitrate_kbps != running.sub_bitrate_kbps)) {
         errno = ENOTSUP;
         return -1;
