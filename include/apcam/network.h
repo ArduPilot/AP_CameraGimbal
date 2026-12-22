@@ -131,6 +131,7 @@ static inline bool apcam_network_valid(const char *primary, const char *secondar
 /* The rclone remote the web page stores the Google Drive credentials under. */
 #define APCAM_UPLOAD_REMOTE_NAME "gdrive"
 #define APCAM_UPLOAD_DROPBOX_NAME "dropbox"
+#define APCAM_UPLOAD_TUS_NAME "tus" /* a file server that speaks tus, such as AP_Cloud */
 /* The step-by-step guide to setting up the credentials, linked from the Cloud Upload tab. */
 #define APCAM_UPLOAD_GUIDE_URL "https://github.com/ArduPilot/AP_CameraGimbal/blob/master/docs/cloud-upload-setup.md"
 /* True if text is blank or a Google Drive folder: printable ASCII without

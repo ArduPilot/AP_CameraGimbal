@@ -216,7 +216,7 @@ private:
     inline static constexpr ca_config_option vpn_options[] = {{"zerotier", CA_VPN_ZEROTIER}};
 #if APCAM_HAVE_UPLOAD
     inline static constexpr ca_config_option upload_service_options[] = {
-        {"gdrive", CA_UPLOAD_SERVICE_GDRIVE}, {"dropbox", CA_UPLOAD_SERVICE_DROPBOX},
+        {"gdrive", CA_UPLOAD_SERVICE_GDRIVE}, {"dropbox", CA_UPLOAD_SERVICE_DROPBOX}, {"tus", CA_UPLOAD_SERVICE_TUS},
     };
     inline static constexpr ca_config_option upload_what_options[] = {
         {"photos", CA_UPLOAD_WHAT_PHOTOS}, {"recordings", CA_UPLOAD_WHAT_RECORDINGS},

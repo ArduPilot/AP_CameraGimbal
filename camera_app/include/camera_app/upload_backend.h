@@ -19,7 +19,7 @@ enum ca_put_result {
 };
 
 struct ca_upload_target {
-    const char *service;              /* "gdrive" */
+    const char *service;              /* "gdrive", "dropbox" or "tus" */
     const char *credentials_path;     /* rclone-format config file */
     const char *credentials_section;  /* its section, for example "gdrive" */
     const char *root_folder;          /* folders below the service's root, "/" separated; created if missing */
@@ -42,11 +42,15 @@ public:
                               void (*progress)(void *user, uint64_t sent), void *user,
                               char *error, size_t error_size) = 0;
     virtual void set_bandwidth(unsigned kib_s) = 0;
+    /* False if the service cannot confirm what it was sent: nothing is then deleted after uploading. */
+    virtual bool can_verify() const { return true; }
 };
 
-/* The services themselves: "gdrive" and "dropbox". */
+/* The services themselves: "gdrive", "dropbox" and "tus" (a file server that speaks the open tus resumable-upload
+ * protocol, such as AP_Cloud). */
 APC_UploadBackend *ca_gdrive_backend_create(const ca_upload_target *target, char *error, size_t error_size);
 APC_UploadBackend *ca_dropbox_backend_create(const ca_upload_target *target, char *error, size_t error_size);
+APC_UploadBackend *ca_tus_backend_create(const ca_upload_target *target, char *error, size_t error_size);
 
 /* NULL with a message in `error` if the service is unknown or the credentials
  * cannot be read. No network is used until the first put(). */

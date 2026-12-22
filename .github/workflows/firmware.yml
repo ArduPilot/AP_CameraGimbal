@@ -145,7 +145,7 @@ jobs:
           make -C camera_app rpi_jpeg-test
           make -j8 rpi_libcam_caddx
       - name: Test the native cloud uploader's HTTPS client and Google Drive backend
-        run: make -C camera_app https-test gdrive-test dropbox-test
+        run: make -C camera_app https-test gdrive-test dropbox-test tus-test
       - name: Test MAVLink control BIN logging and sender identities
         run: make -C camera_app mavlink-binlog-test
       - name: Test SIYI and XFRobot packet BIN logging on all camera targets

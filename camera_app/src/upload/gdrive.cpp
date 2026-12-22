@@ -149,9 +149,17 @@ bool APC_GDriveBackend::init(const ca_upload_target *t, char *error, size_t erro
     if (t->auth_port) _auth_port = t->auth_port;
 
     char token[4352]; /* the web page accepts a token of up to 4096 characters */
-    if (!config_value(t->credentials_path, t->credentials_section, "client_id", _client_id, sizeof(_client_id)) ||
-        !config_value(t->credentials_path, t->credentials_section, "client_secret", _client_secret, sizeof(_client_secret)) ||
-        !config_value(t->credentials_path, t->credentials_section, "token", token, sizeof(token)) ||
+    const char *keys[] = {"client_id", "client_secret", "token"};
+    char *outs[] = {_client_id, _client_secret, token};
+    const size_t sizes[] = {sizeof(_client_id), sizeof(_client_secret), sizeof(token)};
+    int found[3];
+    bool missing;
+    if (!config_values(t->credentials_path, t->credentials_section, 3, keys, outs, sizes, found, &missing) && !missing) {
+        secure_zero(token, sizeof(token));
+        set_error(error, error_size, "Upload settings unreadable");
+        return false;
+    }
+    if (found[0] != 1 || found[1] != 1 || found[2] != 1 ||
         !json_string(token, "refresh_token", _refresh_token, sizeof(_refresh_token)) || !_refresh_token[0]) {
         secure_zero(token, sizeof(token));
         set_error(error, error_size, "No Google Drive credentials saved");

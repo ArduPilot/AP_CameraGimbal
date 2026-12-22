@@ -11,7 +11,7 @@ endif
 # Cloud upload (see docs/cloud-upload-setup.md). The Raspberry Pi always has it. The other cameras list
 # themselves here as their firmware gets it: their firmware objects are built with -DAPCAM_ENABLE_UPLOAD,
 # which their target header turns into APCAM_HAVE_UPLOAD, so simulators and host tests are not affected.
-UPLOAD_SOURCES := src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/backend.cpp
+UPLOAD_SOURCES := src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/tus.cpp src/upload/backend.cpp
 UPLOAD_BACKENDS := a8 z1mini zr10 mt11 zt30
 UPLOAD_FIRMWARE := $(filter $(CAMERA_BACKEND),$(UPLOAD_BACKENDS))
 UPLOAD_ANY := $(or $(UPLOAD_FIRMWARE),$(filter rpi_libcam_caddx,$(CAMERA_BACKEND)))
@@ -253,7 +253,7 @@ A8_HOST_SOURCES := $(filter-out src/backends/mt11/control.cpp \
 # RPi target with stub media, for host tests of its MAVLink behaviour.
 RPI_HOST_TARGET := tests/camera-app-rpi-host
 RPI_HOST_SOURCES := $(filter-out $(CONTROL_DIR)/control.cpp src/protocol/unigcs.cpp,$(COMMON_SOURCES)) \
-	src/backends/caddx/control.cpp src/media/stub.cpp src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/backend.cpp $(OPTICAL_FLOW_SOURCES)
+	src/backends/caddx/control.cpp src/media/stub.cpp src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/tus.cpp src/upload/backend.cpp $(OPTICAL_FLOW_SOURCES)
 SITL_VARIANT := $(if $(filter mt11,$(CAMERA_BACKEND)),sitl,$(CAMERA_BACKEND)-sitl)
 SITL_TARGET ?= ../build/$(SITL_VARIANT)/camera-app
 SITL_OBJDIR ?= build/$(SITL_VARIANT)
@@ -265,7 +265,7 @@ SITL_UPLOAD_OBJECTS :=
 ifneq ($(UPLOAD_ANY),)
 SITL_EXTRA_CPPFLAGS += -isystem build/host/mbedtls/include $(if $(UPLOAD_FIRMWARE),-DAPCAM_ENABLE_UPLOAD)
 SITL_UPLOAD_LIBS := build/host/mbedtls/lib/libmbedtls.a build/host/mbedtls/lib/libmbedx509.a build/host/mbedtls/lib/libtfpsacrypto.a
-SITL_UPLOAD_OBJECTS := $(patsubst %,$(SITL_OBJDIR)/c/src/upload/%.o,uploader https gdrive dropbox backend)
+SITL_UPLOAD_OBJECTS := $(patsubst %,$(SITL_OBJDIR)/c/src/upload/%.o,uploader https gdrive dropbox tus backend)
 # A normal prerequisite: when Mbed TLS changes the objects that include its headers (they hold its structures) are
 # rebuilt, and the simulator is linked again.
 $(SITL_UPLOAD_OBJECTS): build/host/mbedtls/stamp
@@ -1327,9 +1327,9 @@ detection-test: build/tests/test_detection
 test: detection-test
 
 # Cloud upload: the uploader and its tests.
-tests/test_uploader: tests/test_uploader.cpp src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/backend.cpp include/camera_app/uploader.h include/camera_app/upload_backend.h src/log.cpp build/host/mbedtls/stamp
+tests/test_uploader: tests/test_uploader.cpp src/upload/uploader.cpp src/upload/https.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/tus.cpp src/upload/backend.cpp include/camera_app/uploader.h include/camera_app/upload_backend.h src/log.cpp src/upload/upload_util.h ../include/apcam/ini_section.h ../include/apcam/json_reader.h build/host/mbedtls/stamp
 	$(call progress,Linking $@)
-	$(HOST_CXX) -Iinclude -isystem build/host/mbedtls/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp,$^) \
+	$(HOST_CXX) -Iinclude -I../include -isystem build/host/mbedtls/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp,$^) \
 		build/host/mbedtls/lib/libmbedtls.a build/host/mbedtls/lib/libmbedx509.a build/host/mbedtls/lib/libtfpsacrypto.a -lpthread
 
 .PHONY: uploader-test
@@ -1371,9 +1371,9 @@ https-test: tests/test_https
 test: https-test
 
 # The Google Drive backend, against a fake Drive.
-tests/test_gdrive: tests/test_gdrive.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/backend.cpp src/upload/https.cpp include/camera_app/upload_backend.h include/camera_app/https.h build/host/mbedtls/stamp
+tests/test_gdrive: tests/test_gdrive.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/tus.cpp src/upload/backend.cpp src/upload/https.cpp include/camera_app/upload_backend.h include/camera_app/https.h src/upload/upload_util.h ../include/apcam/ini_section.h ../include/apcam/json_reader.h build/host/mbedtls/stamp
 	$(call progress,Linking $@)
-	$(HOST_CXX) -Iinclude -isystem $(HTTPS_TEST_MBEDTLS)/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp,$^) \
+	$(HOST_CXX) -Iinclude -I../include -isystem $(HTTPS_TEST_MBEDTLS)/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp,$^) \
 		$(HTTPS_TEST_MBEDTLS)/lib/libmbedtls.a $(HTTPS_TEST_MBEDTLS)/lib/libmbedx509.a \
 		$(HTTPS_TEST_MBEDTLS)/lib/libtfpsacrypto.a -lpthread
 
@@ -1383,9 +1383,9 @@ gdrive-test: tests/test_gdrive
 test: gdrive-test
 
 # The Dropbox backend, against a fake Dropbox.
-tests/test_dropbox: tests/test_dropbox.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/backend.cpp src/upload/https.cpp include/camera_app/upload_backend.h include/camera_app/https.h src/upload/upload_util.h build/host/mbedtls/stamp
+tests/test_dropbox: tests/test_dropbox.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/tus.cpp src/upload/backend.cpp src/upload/https.cpp include/camera_app/upload_backend.h include/camera_app/https.h src/upload/upload_util.h ../include/apcam/ini_section.h ../include/apcam/json_reader.h build/host/mbedtls/stamp
 	$(call progress,Linking $@)
-	$(HOST_CXX) -Iinclude -isystem $(HTTPS_TEST_MBEDTLS)/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp,$^) \
+	$(HOST_CXX) -Iinclude -I../include -isystem $(HTTPS_TEST_MBEDTLS)/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp,$^) \
 		$(HTTPS_TEST_MBEDTLS)/lib/libmbedtls.a $(HTTPS_TEST_MBEDTLS)/lib/libmbedx509.a \
 		$(HTTPS_TEST_MBEDTLS)/lib/libtfpsacrypto.a -lpthread
 
@@ -1393,3 +1393,15 @@ tests/test_dropbox: tests/test_dropbox.cpp src/upload/gdrive.cpp src/upload/drop
 dropbox-test: tests/test_dropbox
 	python3 tests/test_dropbox.py ./tests/test_dropbox
 test: dropbox-test
+
+# The tus backend (AP_Cloud and other tus servers), against a fake tus server.
+tests/test_tus: tests/test_tus.cpp src/upload/tus.cpp src/upload/backend.cpp src/upload/gdrive.cpp src/upload/dropbox.cpp src/upload/https.cpp include/camera_app/upload_backend.h include/camera_app/https.h src/upload/upload_util.h ../include/apcam/ini_section.h ../include/apcam/json_reader.h build/host/mbedtls/stamp
+	$(call progress,Linking $@)
+	$(HOST_CXX) -Iinclude -I../include -isystem $(HTTPS_TEST_MBEDTLS)/include $(APP_CXXFLAGS) -o $@ $(filter %.cpp,$^) \
+		$(HTTPS_TEST_MBEDTLS)/lib/libmbedtls.a $(HTTPS_TEST_MBEDTLS)/lib/libmbedx509.a \
+		$(HTTPS_TEST_MBEDTLS)/lib/libtfpsacrypto.a -lpthread
+
+.PHONY: tus-test
+tus-test: tests/test_tus
+	python3 tests/test_tus.py ./tests/test_tus
+test: tus-test

@@ -46,8 +46,9 @@ static void upload_notify(void *user, enum ca_upload_event event, unsigned files
     struct ca_mavlink_server *server = (struct ca_mavlink_server *)user;
     /* The service the uploader is using, so the message says where the files are going. A MAVLink
      * STATUSTEXT holds 50 characters; the longest of these is 43. */
-    const char *service = strcmp(ca_uploader_status(server->uploader)->service, APCAM_UPLOAD_DROPBOX_NAME) == 0 ? "Dropbox"
-                                                                                                                 : "Google Drive";
+    const char *name = ca_uploader_status(server->uploader)->service;
+    const char *service = strcmp(name, APCAM_UPLOAD_TUS_NAME) == 0 ? "file server"
+                          : strcmp(name, APCAM_UPLOAD_DROPBOX_NAME) == 0 ? "Dropbox" : "Google Drive";
     char text[50];
     switch (event) {
     case CA_UPLOAD_EVENT_STARTED:
@@ -154,7 +155,8 @@ static void upload_configure(struct ca_mavlink_server *server)
     settings.enable = config->upload_mode != CA_UPLOAD_MODE_DISABLED;
     upload_copy(settings.disabled_reason, sizeof(settings.disabled_reason), server->upload_problem);
     upload_copy(settings.config_path, sizeof(settings.config_path), server->rclone_config);
-    const char *service = config->upload_service == CA_UPLOAD_SERVICE_DROPBOX ? APCAM_UPLOAD_DROPBOX_NAME : APCAM_UPLOAD_REMOTE_NAME;
+    const char *service = config->upload_service == CA_UPLOAD_SERVICE_TUS ? APCAM_UPLOAD_TUS_NAME
+                          : config->upload_service == CA_UPLOAD_SERVICE_DROPBOX ? APCAM_UPLOAD_DROPBOX_NAME : APCAM_UPLOAD_REMOTE_NAME;
     upload_copy(settings.ca_file, sizeof(settings.ca_file), server->upload_ca_file);
 #if APCAM_UPLOAD_EMBED_CA
     settings.ca_pem = upload_embedded_ca; /* built in: no file to install */
