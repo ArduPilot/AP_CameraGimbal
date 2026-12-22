@@ -8,6 +8,7 @@
 #include "build/version.h"
 #include "build/icons.h"
 #include "../include/apcam/config_status.h"
+#include "../include/apcam/ini_section.h"
 #include "../include/apcam/network.h"
 #include "../include/apcam/soc_temperature.h"
 
@@ -714,7 +715,7 @@ static const struct option vpn_provider_options[] = {{"zerotier", S_OPT_ZEROTIER
 
 #if APCAM_HAVE_UPLOAD
 static const struct option upload_service_options[] = {
-    {"gdrive", S_UPLOAD_SERVICE_GDRIVE}, {"dropbox", S_UPLOAD_SERVICE_DROPBOX},
+    {"gdrive", S_UPLOAD_SERVICE_GDRIVE}, {"dropbox", S_UPLOAD_SERVICE_DROPBOX}, {"tus", S_UPLOAD_SERVICE_TUS},
 };
 static const struct option upload_what_options[] = {
     {"photos", S_UPLOAD_PHOTOS}, {"recordings", S_UPLOAD_RECORDINGS}, {"both", S_UPLOAD_BOTH},
@@ -1916,7 +1917,11 @@ static char *url_decode(const char *input, size_t length, size_t *decoded_len)
         unsigned char value;
         if (input[i] == '+') {
             value = ' ';
-        } else if (input[i] == '%' && i + 2 < length) {
+        } else if (input[i] == '%') {
+            if (i + 2 >= length) {
+                free(output);
+                return NULL;
+            }
             int high = hex_value(input[i + 1]);
             int low = hex_value(input[i + 2]);
             if (high < 0 || low < 0) {
@@ -1940,8 +1945,9 @@ static char *url_decode(const char *input, size_t length, size_t *decoded_len)
 }
 
 static char *encoded_value(const char *source, size_t source_length,
-                           const char *key, size_t *value_len)
+                           const char *key, size_t *value_len, bool *present = nullptr)
 {
+    if (present) *present = false;
     const char *p = source;
     const char *end = source + source_length;
     size_t key_len = strlen(key);
@@ -1951,8 +1957,10 @@ static char *encoded_value(const char *source, size_t source_length,
         const char *equals;
         if (pair_end == NULL) pair_end = end;
         equals = (const char*)(memchr(p, '=', (size_t)(pair_end - p)));
-        if (equals != NULL && (size_t)(equals - p) == key_len &&
+        if ((size_t)((equals ? equals : pair_end) - p) == key_len &&
             memcmp(p, key, key_len) == 0) {
+            if (present) *present = true;
+            if (!equals) return NULL;
             return url_decode(equals + 1, (size_t)(pair_end - equals - 1), value_len);
         }
         p = pair_end + (pair_end < end ? 1 : 0);
@@ -1961,9 +1969,9 @@ static char *encoded_value(const char *source, size_t source_length,
 }
 
 static char *form_value(const APC_HTTPRequest *request, const char *key,
-                        size_t *value_len)
+                        size_t *value_len, bool *present = nullptr)
 {
-    return encoded_value(request->body, request->body_len, key, value_len);
+    return encoded_value(request->body, request->body_len, key, value_len, present);
 }
 
 static char *query_value(const APC_HTTPRequest *request, const char *key,
@@ -2094,7 +2102,7 @@ static bool ini_get_value(const char *config, const char *wanted_section,
                           bool *too_long = nullptr)
 {
     const char *p = config;
-    char section[80] = "";
+    bool in_section = !wanted_section[0];
 
     while (*p != '\0') {
         const char *line_end = strchr(p, '\n');
@@ -2103,20 +2111,9 @@ static bool ini_get_value(const char *config, const char *wanted_section,
         if (line_end == NULL) line_end = p + strlen(p);
         end = line_end;
         trim_span(&start, &end);
-        if (start < end && *start == '[') {
-            const char *close = (const char*)(memchr(start + 1, ']', (size_t)(end - start - 1)));
-            if (close != NULL) {
-                const char *name_start = start + 1;
-                const char *name_end = close;
-                size_t length;
-                trim_span(&name_start, &name_end);
-                length = (size_t)(name_end - name_start);
-                if (length >= sizeof(section)) length = sizeof(section) - 1;
-                memcpy(section, name_start, length);
-                section[length] = '\0';
-            }
-        } else if (start < end && *start != '#' && *start != ';' &&
-                   strcmp(section, wanted_section) == 0) {
+        if (p[strspn(p, " \t")] == '[') {
+            in_section = ini_section_matches(p, wanted_section);
+        } else if (start < end && *start != '#' && *start != ';' && in_section) {
             const char *equals = (const char*)(memchr(start, '=', (size_t)(end - start)));
             if (equals != NULL) {
                 const char *key_start = start;
@@ -2131,7 +2128,7 @@ static bool ini_get_value(const char *config, const char *wanted_section,
                         value_end[-1] == '"') {
                         value_start++;
                         value_end--;
-                        if (strcmp(section, "support_proxy") != 0)
+                        if (strcmp(wanted_section, "support_proxy") != 0)
                             trim_span(&value_start, &value_end);
                     }
                     length = (size_t)(value_end - value_start);
@@ -3781,12 +3778,16 @@ static bool send_live_control(const APC_HTTPRequest *request, char *error,
     struct apcam_manual_packet packet={.magic=APCAM_MANUAL_MAGIC};
     bool ok=false;
     acquired[0]='\0';
-    char *sequence=form_value(request,"seq",&n);
+    bool sequence_present=false;
+    char *sequence=form_value(request,"seq",&n,&sequence_present);
     const char *actions[]={"acquire","renew","release","left","right","up","down","center","zoom"};
     for (unsigned i=0; action && i<sizeof(actions)/sizeof(actions[0]); i++)
         if (!strcmp(action,actions[i])) packet.action=i+1;
     {
     if (action && !strcmp(action,"stop")) packet.action=APCAM_MANUAL_STOP;
+    if (sequence_present && !sequence) {
+        snprintf(error,error_size,"Invalid motion sequence"); goto done;
+    }
     if (sequence) {
         char *end;
         errno=0;
@@ -5177,7 +5178,8 @@ static void append_parameter_field(APC_StringBuffer *page, const char *config,
     /* Saving or removing a cloud service's credentials keeps that service selected. */
     if (submitted_value == NULL && submitted != NULL && !strcmp(parameter->form_name, "upload_service")) {
         submitted_value = form_value(submitted, "service", &submitted_length);
-        if (submitted_value != NULL && strcmp(submitted_value, "gdrive") != 0 && strcmp(submitted_value, "dropbox") != 0) {
+        if (submitted_value != NULL && strcmp(submitted_value, "gdrive") != 0 && strcmp(submitted_value, "dropbox") != 0 &&
+            strcmp(submitted_value, "tus") != 0) {
             free(submitted_value);
             submitted_value = NULL;
         }
@@ -6428,6 +6430,7 @@ static void handle_login(int fd, const APC_HTTPRequest *request, const char *pee
     size_t username_len = 0;
     size_t password_len = 0;
     size_t lang_len = 0;
+    bool username_present = false, password_present = false, lang_present = false;
     char *token;
     char *username;
     char *password;
@@ -6454,9 +6457,9 @@ static void handle_login(int fd, const APC_HTTPRequest *request, const char *pee
         return;
     }
     token = form_value(request, "token", &token_len);
-    username = form_value(request, "username", &username_len);
-    password = form_value(request, "password", &password_len);
-    lang = form_value(request, "lang", &lang_len);
+    username = form_value(request, "username", &username_len, &username_present);
+    password = form_value(request, "password", &password_len, &password_present);
+    lang = form_value(request, "lang", &lang_len, &lang_present);
     headers[0] = '\0';
     if (lang != NULL && language_from_code(lang, lang_len, &selected)) {
         current_language = selected;
@@ -6469,6 +6472,14 @@ static void handle_login(int fd, const APC_HTTPRequest *request, const char *pee
     }
     if (token == NULL || !constant_time_equal(token, token_len, login_token, 64)) {
         send_login_page(fd, 400, T(S_LOGIN_EXPIRED), true, NULL);
+        goto done;
+    }
+    if (lang_present && lang == NULL) {
+        send_login_page(fd, 400, T(S_LANGUAGE_INVALID), true, NULL);
+        goto done;
+    }
+    if ((username_present && username == NULL) || (password_present && password == NULL)) {
+        send_login_page(fd, 400, T(S_LOGIN_INCORRECT), true, NULL);
         goto done;
     }
     result = check_password(username != NULL ? username : "", username_len,
@@ -8686,12 +8697,15 @@ static void handle_request(int fd, const char *peer)
         } else if (strcmp(request.path, "/language") == 0) {
             size_t lang_length = 0;
             size_t next_length = 0;
+            bool next_present = false;
             char *lang = form_value(&request, "lang", &lang_length);
-            char *next = form_value(&request, "next", &next_length);
+            char *next = form_value(&request, "next", &next_length, &next_present);
             enum language selected;
             char headers[160];
             if (lang == NULL || !language_from_code(lang, lang_length, &selected)) {
                 send_page(fd, T(S_LANGUAGE_INVALID), true);
+            } else if (next_present && next == NULL) {
+                send_page(fd, T(S_E_PATH_LONG_OR_INVALID), true);
             } else {
                 current_language = selected;
                 language_cookie(selected, headers, sizeof(headers));
@@ -8832,7 +8846,8 @@ static void handle_request(int fd, const char *peer)
             const char *path;
             char *old_config;
             char *new_config = NULL;
-            char *action = form_value(&request, "action", &action_len);
+            bool action_present = false;
+            char *action = form_value(&request, "action", &action_len, &action_present);
             bool restart = action != NULL && action_len == strlen("save_restart") &&
                            memcmp(action, "save_restart", action_len) == 0;
             if (kind == CAMERA_NONE) kind = DEFAULT_CAMERA_KIND;
@@ -8847,7 +8862,10 @@ static void handle_request(int fd, const char *peer)
             // A fresh overlay has no camera.ini until the first parameter save.
             if (!old_config && errno == ENOENT) old_config = strdup("");
 #endif
-            if (old_config == NULL) {
+            if (action_present && action == NULL) {
+                snprintf(error, sizeof(error), T(S_E_INVALID_VALUE), T(S_USERS_KEY_ACTION));
+                send_parameter_page(fd, error, true, &request);
+            } else if (old_config == NULL) {
                 snprintf(error, sizeof(error), T(S_E_CANNOT_READ), path, strerror(errno));
                 send_parameter_page(fd, error, true, &request);
             } else if (!collect_replacement_parameter_updates(
@@ -8883,11 +8901,15 @@ static void handle_request(int fd, const char *peer)
             size_t config_len = 0;
             size_t action_len = 0;
             char *config = form_value(&request, "config", &config_len);
-            char *action = form_value(&request, "action", &action_len);
+            bool action_present = false;
+            char *action = form_value(&request, "action", &action_len, &action_present);
             bool restart = action != NULL && action_len == strlen("save_restart") &&
                            memcmp(action, "save_restart", action_len) == 0;
             if (kind == CAMERA_NONE) kind = DEFAULT_CAMERA_KIND;
-            if (config == NULL) {
+            if (action_present && action == NULL) {
+                snprintf(error, sizeof(error), T(S_E_INVALID_VALUE), T(S_USERS_KEY_ACTION));
+                send_raw_page(fd, error, true);
+            } else if (config == NULL) {
                 send_raw_page(fd, T(S_E_NO_CONFIG_DATA), true);
             } else {
                 normalize_newlines(config, &config_len);
@@ -8954,10 +8976,10 @@ static void handle_request(int fd, const char *peer)
         } else if (strcmp(request.path, "/upload-dropbox-cancel") == 0) {
             sign_in_cancel(fd, &request, "dropbox");
         } else if (strcmp(request.path, "/upload-credentials") == 0) {
-            bool removed = false;
-            if (upload_credentials_update(&request, &removed, error, sizeof(error))) {
-                log_message("cloud upload credentials %s by %s", removed ? "removed" : "saved", peer);
-                send_parameter_page(fd, T(S_UPLOAD_CRED_REMOVED), false, &request);
+            enum string_id done = S_UPLOAD_CRED_REMOVED;
+            if (upload_credentials_update(&request, &done, error, sizeof(error))) {
+                log_message("cloud upload credentials %s by %s", done == S_UPLOAD_TUS_DONE ? "saved" : "removed", peer);
+                send_parameter_page(fd, T(done), false, &request);
             } else {
                 log_message("cloud upload credentials not saved for %s: %s", peer, error);
                 send_parameter_page(fd, error, true, &request);

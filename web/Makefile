@@ -77,7 +77,7 @@ WEB_TLS_DEPS := $(WEB_TLS_SOURCES) ../camera_app/include/camera_app/https.h ../c
 	build/upload_ca_bundle.h
 # mt11-web.cpp asks for a 64-bit off_t, and ca_https_req has an off_t in it, so https.cpp must be built with the same
 # (a 32-bit camera's request would otherwise reach it with a length of 0).
-web_tls_flags = -D_FILE_OFFSET_BITS=64 -I../camera_app/include -isystem $(1)/include
+web_tls_flags = -D_FILE_OFFSET_BITS=64 -I../include -I../camera_app/include -isystem $(1)/include
 web_tls_libs = $(1)/lib/libmbedtls.a $(1)/lib/libmbedx509.a $(1)/lib/libtfpsacrypto.a
 HOST_MBEDTLS := ../camera_app/build/host/mbedtls
 UPLOAD_WEB_BACKENDS := a8 z1mini zr10 mt11 zt30 rpi_libcam_caddx

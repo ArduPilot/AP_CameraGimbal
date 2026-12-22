@@ -75,8 +75,8 @@ server = subprocess.Popen([str(binary), "-p", str(port)], stdout=subprocess.PIPE
                           env={**os.environ, "CAMERA_APP_RCLONE_CONFIG": str(rclone_config)})
 
 
-def request(method, path, body=None):
-    headers = {"Authorization": "Basic " + base64.b64encode(b"admin:initial-password").decode()}
+def request(method, path, body=None, authenticated=True):
+    headers = {"Authorization": "Basic " + base64.b64encode(b"admin:initial-password").decode()} if authenticated else {}
     if body is not None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -158,6 +158,29 @@ try:
     assert re.search(r"^video1_uri = \"?rtsp://10\.0\.2\.100:9000/camera/main\"?$", saved, re.M), saved
     # Hidden fields are not rewritten: the ignored legacy values stay as they were.
     assert "primary_address = 192.0.2.5/24" in saved, saved
+
+    # Malformed optional fields must not silently select their defaults.
+    csrf = values["csrf"]
+    changed = {**values, "network_video1_uri": "rtsp://10.0.2.101/main"}
+    raw = urllib.parse.urlencode(changed).encode() + b"&action=save_restart%"
+    status, body = request("POST", "/parameters", raw)
+    assert status == 400 and "Invalid value for Action" in body
+    raw = urllib.parse.urlencode({"csrf": csrf, "config": saved + "\n# changed\n"}).encode() + b"&action=save_restart%"
+    status, body = request("POST", "/config", raw)
+    assert status == 400 and "Invalid value for Action" in body
+    assert camera_ini.read_text(encoding="utf-8") == saved
+    raw = urllib.parse.urlencode({"csrf": csrf, "lang": "en"}).encode() + b"&next=/%"
+    assert request("POST", "/language", raw)[0] == 400
+    raw = urllib.parse.urlencode({"csrf": csrf, "action": "acquire"}).encode() + b"&seq=%"
+    status, body = request("POST", "/live/control", raw)
+    assert status == 400 and "Invalid motion sequence" in body
+    status, page = request("GET", "/login", authenticated=False)
+    assert status == 200
+    login_token = re.search(r'name=token value="([0-9a-f]{64})"', page).group(1)
+    login = {"token": login_token, "username": "admin", "password": "initial-password"}
+    for key in ("username", "password", "lang"):
+        raw = urllib.parse.urlencode({k: v for k, v in login.items() if k != key}).encode() + b"&" + key.encode() + b"=%"
+        assert request("POST", "/login", raw, authenticated=False)[0] == 400, key
 
     for invalid in ("10.0.2.100", "ftp://10.0.2.100/video1", "rtsp://user:pw@10.0.2.100/video1",
                     "rtsp://10.0.2.100/has space", "rtsp://10.0.2.100:99999/video1",
@@ -264,15 +287,25 @@ try:
     google_section = ("[gdrive]\ntype = drive\nclient_id = 123-abc\nclient_secret = GOCSPX-abc_DEF\n"
                       "token = " + token + "\n\n")
     rclone_config.write_text("[other]\ntype = sftp\ntoken = keepme\n" + google_section, encoding="utf-8")
+    before = rclone_config.read_text(encoding="utf-8")
+    for malformed in (b"action=remove&service=tus%", b"action=remove&service=%GG",
+                      b"action=remove&service=%00", b"action=remove&service", b"action=remove%&service=gdrive"):
+        raw = urllib.parse.urlencode({"csrf": csrf}).encode() + b"&" + malformed
+        status, body = request("POST", "/upload-credentials", raw)
+        assert status == 400 and "Credentials are set only by signing in" in body, malformed
+        assert rclone_config.read_text(encoding="utf-8") == before, malformed
+    page, _ = parameters()
+    assert "Signed in to Google Drive." in page and ">Sign out<" in page
+    rclone_config.write_text(rclone_config.read_text(encoding="utf-8").replace("[gdrive]", " \t[ gdrive\t ]"), encoding="utf-8")
     page, _ = parameters()
     assert "Signed in to Google Drive." in page and ">Sign out<" in page
     for secret in ("GOCSPX", "ya29", "REFRESH", "keepme"):
         assert secret not in page, secret
     status, _ = request("POST", "/upload-credentials", urllib.parse.urlencode({"action": "remove"}).encode())
-    assert status != 200 and "[gdrive]" in rclone_config.read_text(encoding="utf-8")  # no CSRF token
+    assert status != 200 and "[ gdrive\t ]" in rclone_config.read_text(encoding="utf-8")  # no CSRF token
     status, _ = credentials(action="remove")
     config = rclone_config.read_text(encoding="utf-8")
-    assert status == 200 and "[gdrive]" not in config and "[other]" in config
+    assert status == 200 and "[ gdrive\t ]" not in config and "[other]" in config
 
     # Only the selected service's credentials are shown (the script switches them with the dropdown).
     # The saved setting here is Dropbox.
@@ -315,6 +348,106 @@ try:
     status, _ = credentials(action="remove", service="dropbox")
     config = rclone_config.read_text(encoding="utf-8")
     assert status == 200 and "[dropbox]" not in config and "[gdrive]" in config and "[other]" in config
+
+    # File server (tus): the address and an upload token are typed on the page and saved as the [tus] section.
+    status, _ = credentials(action="remove", service="gdrive")
+    page, values = parameters()
+    assert '<option value="tus"' in page and "File server (tus)" in page
+    assert 'data-service=tus style="grid-column:1/-1" hidden>' in page  # the saved service is still Dropbox
+    tus_block = page[page.index("data-service=tus"):]
+    tus_block = tus_block[:tus_block.index("</div>")]
+    assert "No server address and token saved yet" in tus_block and "id=tus-remove" in tus_block and "formnovalidate hidden" in tus_block
+    # The boxes belong to the file server's own form, so saving the other settings never sends them.
+    assert re.search(r"<input form=upload-credentials-tus name=url ", tus_block)
+    assert re.search(r"<input form=upload-credentials-tus name=token type=password ", tus_block)
+    assert "<form id=upload-credentials-tus " in page and "url" not in values and "token" not in values
+    assert page.index("<form id=upload-credentials-tus ") < page.index("<form method=post action=/parameters>")
+    before = rclone_config.read_text(encoding="utf-8")
+    for fields in ({"url": "http://files.example.org", "token": "apfs_x"},        # not https
+                   {"url": "https://", "token": "apfs_x"},                         # no server named
+                   {"url": "https://files.example.org/a b", "token": "apfs_x"},   # a space
+                   {"url": "https://files.example.org\nx", "token": "apfs_x"},    # a line break
+                   {"url": "https://user@files.example.org", "token": "apfs_x"},  # not part of an address
+                   {"url": "https://files.example.org", "token": ""},             # no token saved to keep
+                   {"url": "https://files.example.org", "token": "has space"},
+                   {"url": "https://files.example.org", "token": "x" * 300}):
+        status, body = credentials(service="tus", action="save", **fields)
+        assert status == 400 and rclone_config.read_text(encoding="utf-8") == before, fields
+    assert "must start with https://" in credentials(service="tus", action="save", url="ftp://x", token="t")[1]
+    status, body = credentials(service="tus", action="save", url=" https://files.example.org:8443/fs/ ", token=" apfs_SECRET1 ")
+    config = rclone_config.read_text(encoding="utf-8")
+    assert status == 200 and "File server address and token saved" in body, (status, body[:300])
+    assert "[tus]\ntype = tus\nurl = https://files.example.org:8443/fs/\ntoken = apfs_SECRET1\n" in config and "[other]" in config
+    assert oct(rclone_config.stat().st_mode & 0o777) == "0o600"
+    assert 'data-service=tus style="grid-column:1/-1">' in body  # saving keeps the file server shown
+    assert "Address and token saved for https://files.example.org:8443/fs/." in body and "apfs_SECRET1" not in body
+    page, _ = parameters()
+    assert "apfs_SECRET1" not in page and "A token is saved" in page and 'value="https://files.example.org:8443/fs/"' in page
+    assert not re.search(r"<input form=upload-credentials-tus name=token [^>]*value=", page)
+    assert "formnovalidate hidden" not in page[page.index("id=tus-remove"):][:200]
+    # A blank token keeps the saved one, and lines added to the file by hand are kept when the token is replaced.
+    status, _ = credentials(service="tus", action="save", url="https://FILES.example.org:8443/other/", token="")
+    assert status == 200 and "url = https://FILES.example.org:8443/other/\ntoken = apfs_SECRET1\n" in rclone_config.read_text(encoding="utf-8")
+    # A saved token is only sent where it was saved for: another host or port needs the token typed again.
+    before = rclone_config.read_text(encoding="utf-8")
+    for url in ("https://other.example.org", "https://files.example.org", "https://files.example.org:8444", "https://files.example.org.evil.org:8443"):
+        status, body = credentials(service="tus", action="save", url=url, token="")
+        assert status == 400 and "enter the upload token again" in body and rclone_config.read_text(encoding="utf-8") == before, url
+    status, _ = credentials(service="tus", action="save", url="https://files.example.org:99999", token="apfs_x")  # not a port
+    assert status == 400 and rclone_config.read_text(encoding="utf-8") == before
+    status, _ = credentials(service="tus", action="save", url="https://other.example.org", token="apfs_SECRET1")
+    assert status == 200
+    # the same origin written another way keeps the token: host case, the default port, a trailing dot
+    for url in ("https://OTHER.example.org:443/x", "https://other.example.org./y", "https://other.example.org:0443"):
+        status, body = credentials(service="tus", action="save", url=url, token="")
+        assert status == 200 and "token = apfs_SECRET1\n" in rclone_config.read_text(encoding="utf-8"), (url, body[:200])
+    status, _ = credentials(service="tus", action="save", url="https://other.example.org", token="")
+    assert status == 200
+    rclone_config.write_text(rclone_config.read_text(encoding="utf-8").replace(
+        "token = apfs_SECRET1\n", "token = apfs_SECRET1\ntus_path = /custom/uploads\nstat_path = \n"), encoding="utf-8")
+    status, _ = credentials(service="tus", action="save", url="https://other.example.org", token="apfs_SECRET2")
+    config = rclone_config.read_text(encoding="utf-8")
+    assert status == 200 and "token = apfs_SECRET2\ntus_path = /custom/uploads\nstat_path = \n" in config and "SECRET1" not in config
+    # The other services still take no typed credentials.
+    status, _ = credentials(service="dropbox", action="save", url="https://files.example.org", token="apfs_x")
+    assert status == 400 and rclone_config.read_text(encoding="utf-8") == config
+    # The Cloud service setting can name it, and the page then shows its block.
+    values["upload_service"] = "tus"
+    status, _ = save(values)
+    assert status in (200, 303) and re.search(r"^service = tus$", camera_ini.read_text(encoding="utf-8"), re.M)
+    page, _ = parameters()
+    assert re.search(r'<option value="tus"[^>]*selected', page) and 'data-service=tus style="grid-column:1/-1">' in page
+    assert '<p class=help id=tus-no-lookup>' in page and "never deleted after uploading" in page  # stat_path is blank
+    assert "&lt;" not in page.split("<h3>File server (tus)</h3>")[1].split("tus-status")[0]  # the tags are markup, not text
+    # A section header someone indented is still the section: saving replaces it and leaves no stale token behind.
+    rclone_config.write_text(rclone_config.read_text(encoding="utf-8").replace("[tus]", "  [ tus \t]"), encoding="utf-8")
+    page, _ = parameters()
+    assert "A token is saved" in page and '<p class=help id=tus-no-lookup>' in page
+    status, _ = credentials(service="tus", action="save", url="https://other.example.org", token="apfs_SECRET3")
+    config = rclone_config.read_text(encoding="utf-8")
+    assert status == 200 and config.count("[tus]") == 1 and "SECRET3" in config and "SECRET2" not in config
+    status, _ = credentials(service="tus", action="save", url="https://other.example.org")
+    assert status == 200 and rclone_config.read_text(encoding="utf-8") == config
+    # A malformed token must never be treated as a request to retain the saved token.
+    for malformed in (b"token=%00", b"token=%GG", b"token=%", b"token", b"token=+++"):
+        raw = urllib.parse.urlencode(dict(csrf=csrf, service="tus", action="save",
+                                         url="https://other.example.org")).encode() + b"&" + malformed
+        status, _ = request("POST", "/upload-credentials", raw)
+        assert status == 400 and rclone_config.read_text(encoding="utf-8") == config, malformed
+    # Oversized hand-edited paths must be reported, with the credentials left intact.
+    for key in ("tus_path", "stat_path"):
+        for length in (96, 128):
+            long_config = re.sub(r"^" + key + r" = .*?$", key + " = /" + "x" * (length - 1), config, flags=re.M)
+            rclone_config.write_text(long_config, encoding="utf-8")
+            status, _ = credentials(service="tus", action="save", url="https://other.example.org", token="apfs_SECRET4")
+            assert status == 400 and rclone_config.read_text(encoding="utf-8") == long_config, (key, length)
+    rclone_config.write_text(config.replace("[tus]", "  [ tus \t]"), encoding="utf-8")
+    # Removing it deletes only its section.
+    status, body = credentials(service="tus", action="remove")
+    config = rclone_config.read_text(encoding="utf-8")
+    assert status == 200 and "[tus]" not in config and "[ tus" not in config and "[other]" in config and "File server address and token removed" in body
+    page, _ = parameters()
+    assert "No server address and token saved yet" in page
 finally:
     server.terminate()
     try:

@@ -811,6 +811,23 @@ enum string_id {
     S_UPLOAD_DBX_HEADING,
     S_UPLOAD_DBX_HELP,
     S_UPLOAD_DBX_SAVED_FOR,
+    S_UPLOAD_SERVICE_TUS,
+    S_UPLOAD_TUS_HEADING,
+    S_UPLOAD_TUS_HELP,
+    S_UPLOAD_TUS_SAVED_FOR,
+    S_UPLOAD_TUS_NONE,
+    S_UPLOAD_TUS_URL,
+    S_UPLOAD_TUS_TOKEN,
+    S_UPLOAD_TUS_TOKEN_HELP,
+    S_UPLOAD_TUS_TOKEN_KEPT,
+    S_UPLOAD_TUS_SAVE,
+    S_UPLOAD_TUS_REMOVE,
+    S_UPLOAD_TUS_URL_INVALID,
+    S_UPLOAD_TUS_TOKEN_INVALID,
+    S_UPLOAD_TUS_TOKEN_NEW_ADDRESS,
+    S_UPLOAD_TUS_DONE,
+    S_UPLOAD_TUS_REMOVED,
+    S_UPLOAD_TUS_NO_LOOKUP,
     S_GOOGLE_SIGN_IN,
     S_SIGN_OUT,
     S_GOOGLE_STEPS,
@@ -1655,11 +1672,11 @@ static constexpr Translations translations = [] {
     result[S_UPLOAD_MODE_DISARMED] = {"Automatically when disarmed", "未解锁时自动", "ディスアーム中は自動"};
     result[S_UPLOAD_MODE_AFTER] = {"Automatically after disarming", "上锁后自动", "ディスアーム後に自動"};
     result[S_P_UPLOAD_SERVICE] = {"Cloud service", "云服务", "クラウドサービス"};
-    result[S_H_UPLOAD_SERVICE] = {"Where to upload: Google Drive or Dropbox. Save that service's credentials above first.", "上传目的地：Google Drive 或 Dropbox。请先在上方保存该服务的凭据。", "アップロード先: Google Drive または Dropbox。先に上でそのサービスの認証情報を保存してください。"};
+    result[S_H_UPLOAD_SERVICE] = {"Where to upload: Google Drive, Dropbox or your own file server (tus). Save that service's credentials above first.", "上传目的地：Google Drive、Dropbox 或您自己的文件服务器 (tus)。请先在上方保存该服务的凭据。", "アップロード先: Google Drive、Dropbox、またはご自身のファイルサーバー (tus)。先に上でそのサービスの認証情報を保存してください。"};
     result[S_UPLOAD_SERVICE_GDRIVE] = {"Google Drive", "Google Drive", "Google Drive"};
     result[S_UPLOAD_SERVICE_DROPBOX] = {"Dropbox", "Dropbox", "Dropbox"};
     result[S_P_UPLOAD_FOLDER] = {"Folder", "文件夹", "フォルダー"};
-    result[S_H_UPLOAD_FOLDER] = {"Name of the folder in your cloud account (for Dropbox, inside the app's folder), for example AP_CameraGimbal (it is created if needed, and may include subfolders such as Camera/Pics). Photos go to a photos folder and recordings to a recordings folder inside it. Needs the credentials above.", "您云账户中的文件夹名称（Dropbox 位于应用文件夹内），例如 AP_CameraGimbal（如不存在会自动创建，可包含子文件夹，如 Camera/Pics）。照片保存到其中的 photos 文件夹，录像保存到 recordings 文件夹。需要上方的凭据。", "クラウドアカウント内のフォルダー名です（Dropbox ではアプリのフォルダー内。例: AP_CameraGimbal）。存在しない場合は作成され、Camera/Pics のようにサブフォルダーも指定できます。写真はその中の photos フォルダー、録画は recordings フォルダーに保存されます。上の認証情報が必要です。"};
+    result[S_H_UPLOAD_FOLDER] = {"Name of the folder in your cloud account (for Dropbox, inside the app's folder; for a file server, the vehicle's name on it), for example AP_CameraGimbal (it is created if needed, and may include subfolders such as Camera/Pics). Photos go to a photos folder and recordings to a recordings folder inside it. Needs the credentials above.", "您云账户中的文件夹名称（Dropbox 位于应用文件夹内；文件服务器则为其上的飞行器名称），例如 AP_CameraGimbal（如不存在会自动创建，可包含子文件夹，如 Camera/Pics）。照片保存到其中的 photos 文件夹，录像保存到 recordings 文件夹。需要上方的凭据。", "クラウドアカウント内のフォルダー名です（Dropbox ではアプリのフォルダー内、ファイルサーバーではその上の機体名。例: AP_CameraGimbal）。存在しない場合は作成され、Camera/Pics のようにサブフォルダーも指定できます。写真はその中の photos フォルダー、録画は recordings フォルダーに保存されます。上の認証情報が必要です。"};
     result[S_P_UPLOAD_WHAT] = {"What to upload", "上传内容", "アップロード対象"};
     result[S_H_UPLOAD_WHAT] = {"Photos, recordings, or both.", "照片、录像或两者。", "写真、録画、またはその両方。"};
     result[S_UPLOAD_PHOTOS] = {"Photos", "照片", "写真"};
@@ -1699,6 +1716,23 @@ static constexpr Translations translations = [] {
     result[S_UPLOAD_DBX_HEADING] = {"Dropbox", "Dropbox", "Dropbox"};
     result[S_UPLOAD_DBX_HELP] = {"Sign in with the Dropbox account the camera should upload to. You need a phone or computer with internet access, and the camera needs internet access too. The camera can use only its own folder, Apps/APCameraGimbal, nothing else in your Dropbox.", "使用相机要上传到的 Dropbox 帐号登录。您需要一部可以上网的手机或电脑，相机也需要能够上网。相机只能使用它自己的文件夹 Apps/APCameraGimbal，无法访问您 Dropbox 中的其他内容。", "アップロード先の Dropbox アカウントでログインします。インターネットに接続できるスマートフォンかコンピューターが必要で、カメラもインターネットに接続できる必要があります。カメラが使えるのは自分のフォルダー Apps/APCameraGimbal だけで、Dropbox のほかの内容にはアクセスできません。"};
     result[S_UPLOAD_DBX_SAVED_FOR] = {"Signed in to Dropbox.", "已登录 Dropbox。", "Dropbox にログイン済みです。"};
+    result[S_UPLOAD_SERVICE_TUS] = {"File server (tus)", "文件服务器 (tus)", "ファイルサーバー (tus)"};
+    result[S_UPLOAD_TUS_HEADING] = {"File server (tus)", "文件服务器 (tus)", "ファイルサーバー (tus)"};
+    result[S_UPLOAD_TUS_HELP] = {"Send files to your own file server, such as AP_Cloud, over the open tus protocol. An interrupted upload carries on where it stopped. Enter the server's address and the upload token made for this vehicle; the token stays on the camera and is never shown again. This page is not encrypted, so enter the token only on a network you trust.", "通过开放的 tus 协议，把文件发送到您自己的文件服务器（例如 AP_Cloud）。中断的上传会从停止处继续。请输入服务器地址和为此飞行器创建的上传令牌；令牌只保存在相机上，之后不会再显示。此页面未加密，请仅在可信网络上输入令牌。", "オープンな tus プロトコルで、AP_Cloud などご自身のファイルサーバーにファイルを送ります。中断したアップロードは続きから再開されます。サーバーのアドレスと、この機体用に作成したアップロードトークンを入力してください。トークンはカメラ内に保存され、再表示されません。このページは暗号化されていないため、信頼できるネットワークでのみ入力してください。"};
+    result[S_UPLOAD_TUS_SAVED_FOR] = {"Address and token saved for %s.", "已保存 %s 的地址和令牌。", "%s のアドレスとトークンを保存しました。"};
+    result[S_UPLOAD_TUS_NONE] = {"No server address and token saved yet.", "尚未保存服务器地址和令牌。", "サーバーのアドレスとトークンはまだ保存されていません。"};
+    result[S_UPLOAD_TUS_URL] = {"Server address", "服务器地址", "サーバーのアドレス"};
+    result[S_UPLOAD_TUS_TOKEN] = {"Upload token", "上传令牌", "アップロードトークン"};
+    result[S_UPLOAD_TUS_TOKEN_HELP] = {"In AP_Cloud: Vehicles, the vehicle, Create upload token. It is shown only once.", "在 AP_Cloud 中：Vehicles，选择飞行器，Create upload token。令牌只显示一次。", "AP_Cloud では Vehicles、機体、Create upload token の順に操作します。トークンは一度だけ表示されます。"};
+    result[S_UPLOAD_TUS_TOKEN_KEPT] = {"A token is saved. Leave this blank to keep it, or enter a new one to replace it.", "已保存令牌。留空则保持不变，输入新令牌则替换。", "トークンは保存済みです。空欄のままなら変更されず、新しいトークンを入力すると置き換わります。"};
+    result[S_UPLOAD_TUS_SAVE] = {"Save", "保存", "保存"};
+    result[S_UPLOAD_TUS_REMOVE] = {"Remove", "删除", "削除"};
+    result[S_UPLOAD_TUS_URL_INVALID] = {"The server address must start with https:// and name the server, for example https://files.example.org.", "服务器地址必须以 https:// 开头并包含服务器名称，例如 https://files.example.org。", "サーバーのアドレスは https:// で始まり、サーバー名を含める必要があります（例: https://files.example.org）。"};
+    result[S_UPLOAD_TUS_TOKEN_NEW_ADDRESS] = {"The address changed, so enter the upload token again. A saved token is only sent to the address it was saved for.", "地址已更改，请重新输入上传令牌。已保存的令牌只会发送到保存时的地址。", "アドレスが変更されたため、アップロードトークンを再入力してください。保存済みのトークンは保存時のアドレスにのみ送信されます。"};
+    result[S_UPLOAD_TUS_TOKEN_INVALID] = {"Enter the upload token: letters, digits and punctuation, with no spaces.", "请输入上传令牌：字母、数字和标点，不含空格。", "アップロードトークンを入力してください（英数字と記号のみ、空白なし）。"};
+    result[S_UPLOAD_TUS_DONE] = {"File server address and token saved. Now set the folder (the vehicle's name on the server) and enable uploads below, then save the settings.", "已保存文件服务器地址和令牌。请在下方设置文件夹（服务器上的飞行器名称）并启用上传，然后保存设置。", "ファイルサーバーのアドレスとトークンを保存しました。下でフォルダー（サーバー上の機体名）を設定し、アップロードを有効にして設定を保存してください。"};
+    result[S_UPLOAD_TUS_REMOVED] = {"File server address and token removed. You can also revoke the token on the server.", "已删除文件服务器地址和令牌。您也可以在服务器上吊销该令牌。", "ファイルサーバーのアドレスとトークンを削除しました。サーバー側でトークンを失効させることもできます。"};
+    result[S_UPLOAD_TUS_NO_LOOKUP] = {"This server has no file lookup (stat_path is blank), so the camera cannot check what it uploaded. Files are never deleted after uploading to it, even if After uploading is set to delete.", "此服务器没有文件查询功能（stat_path 为空），相机无法核对已上传的内容。即使“上传后”设为删除，也不会在上传到此服务器后删除文件。", "このサーバーにはファイル照会がない（stat_path が空）ため、カメラはアップロード内容を確認できません。「アップロード後」を削除に設定していても、このサーバーへのアップロード後にファイルは削除されません。"};
     result[S_GOOGLE_SIGN_IN] = {"Sign in with Google", "使用 Google 登录", "Google でログイン"};
     result[S_SIGN_OUT] = {"Sign out", "退出登录", "ログアウト"};
     result[S_GOOGLE_STEPS] = {"On a phone or computer, open %s and enter this code:", "请在手机或电脑上打开 %s 并输入以下代码：", "スマートフォンかコンピューターで %s を開き、次のコードを入力してください:"};
