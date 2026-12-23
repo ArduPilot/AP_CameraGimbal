@@ -344,6 +344,7 @@ static void *encode(void *opaque) {
     struct overlay_cache cross= {};
     uint64_t deadline = framed ? UINT64_MAX : mono_ms() + 15000, first_pts = 0;
     uint64_t source_frames = 0;
+    unsigned throttled_frames = 0;
     int t = 999999;
     while (worker->frames < worker->limit && !stopped && mono_ms() < deadline) {
         if (source_frames % 30 == 0) {
@@ -396,6 +397,14 @@ static void *encode(void *opaque) {
         if (framed) {
             if (c==0) read_overlay_request();
             overlay_frame(c,v,worker->out,&cross);
+        }
+        /* The 30-frame GOP lasts 6 s at the throttled rate; request a
+         * keyframe once a second so recordings and viewers start promptly. */
+        if (framed && atomic_load(&throttled)) {
+            if (throttled_frames++ % (30 / THERMAL_THROTTLE_DIVISOR) == 0)
+                ((fn4)sym("AX_VENC_RequestIDR"))(c, 1, 0, 0);
+        } else {
+            throttled_frames = 0;
         }
         r = ((fn4)sym("AX_VENC_SendFrame"))(c, (uintptr_t)&f.info.tFrameInfo, 1000, 0);
         int released = call("AX_VIN_ReleaseYuvFrame", 0, vin, (uintptr_t)&f, 0);
