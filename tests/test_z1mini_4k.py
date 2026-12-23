@@ -13,6 +13,8 @@ from test_z1mini import MCU, ROOT, port, run
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--orientation', choices=('upright', 'inverted'), default='upright')
+parser.add_argument('--recording', choices=('2160p', '1080p'), default='2160p',
+                    help='1080p checks --no-4k and a helper that delivers fewer than 30 fps')
 args = parser.parse_args()
 
 with tempfile.TemporaryDirectory(prefix='z1mini-4k-') as directory:
@@ -23,27 +25,33 @@ with tempfile.TemporaryDirectory(prefix='z1mini-4k-') as directory:
     helper = root/'capture'
     helper.write_text('''#!/usr/bin/env python3
 import os,struct,sys,time
-assert sys.argv[1:] == ["fd:3", "0"] + (["--inverted"] if os.environ["TEST_Z1_INVERTED"] == "1" else [])
+no4k=os.environ["TEST_Z1_NO4K"] == "1"
+assert sys.argv[1:] == ["fd:3", "0"] + (["--inverted"] if os.environ["TEST_Z1_INVERTED"] == "1" else []) + (["--no-4k"] if no4k else [])
 from pathlib import Path
 root=Path(__file__).parent
 frames=[(root/(size+'.h264')).read_bytes() for size in ['1920x1080','3840x2160']]
 count=0
+# Without the 4K encoder only stream 0 exists; 10 fps stands in for a
+# thermally throttled helper, so the recording must be timed from pts.
+rate=10 if no4k else 30
 while True:
     # Interleave recording first, preserving each stream's independent clock.
-    for stream in (1,0):
+    for stream in ((0,) if no4k else (1,0)):
         data=frames[stream]
-        packet=struct.pack('<IIQII',0x34363248,len(data),1000000+count*100000//3,1,stream)+data
+        packet=struct.pack('<IIQII',0x34363248,len(data),1000000+count*1000000//rate,1,stream)+data
         while packet:
             packet=packet[os.write(3,packet):]
     count+=1
-    time.sleep(1/30)
+    time.sleep(1/rate)
 ''')
     helper.chmod(0o755)
     records=root/'records';records.mkdir()
     config=root/'camera.ini'
     text=(ROOT/'packaging/z1mini/camera.ini').read_text()
-    text=text.replace('[recording]\nautorecord = false\nresolution = 1920x1080',
-                      '[recording]\nautorecord = false\nresolution = 3840x2160')
+    assert '[recording]\nautorecord = false\nresolution = 1920x1080' in text
+    if args.recording == '2160p':
+        text=text.replace('[recording]\nautorecord = false\nresolution = 1920x1080',
+                          '[recording]\nautorecord = false\nresolution = 3840x2160')
     assert 'orientation = upright' in text
     text=text.replace('orientation = upright', 'orientation = ' + args.orientation)
     mavport=port()
@@ -51,7 +59,7 @@ while True:
     config.write_text(text)
     rtsp_port=port(adjacent=True)
     mcu=MCU();ready=root/'ready'
-    env=dict(os.environ,TEST_Z1_INVERTED=str(int(args.orientation == 'inverted')),CAMERA_APP_Z1_NATIVE_HELPER=str(helper),CAMERA_APP_RECORD_ROOT=str(records),
+    env=dict(os.environ,TEST_Z1_INVERTED=str(int(args.orientation == 'inverted')),TEST_Z1_NO4K=str(int(args.recording == '1080p')),CAMERA_APP_Z1_NATIVE_HELPER=str(helper),CAMERA_APP_RECORD_ROOT=str(records),
              CAMERA_APP_CAPTURE_ROOT=str(root),CAMERA_APP_READY_PATH=str(ready),CAMERA_APP_RTSP_PORT=str(rtsp_port))
     log=open(root/'app.log','w')
     app=subprocess.Popen([str(ROOT/'camera_app/build/z1mini-host/camera-app'),'--uart',mcu.path,'--config',str(config)],
@@ -102,17 +110,22 @@ while True:
             assert [stream['codec_name'] for stream in streams] == ['h264','klv'], streams
             info=json.loads(subprocess.check_output(['ffprobe','-v','error','-count_frames','-select_streams','v:0',
                 '-show_entries','stream=width,height,nb_read_frames','-of','json',str(file)]))['streams'][0]
-            assert (info['width'],info['height'])==(3840,2160),info
+            assert (info['width'],info['height'])==((3840,2160) if args.recording == '2160p' else (1920,1080)),info
+            if args.recording == '1080p':
+                # 10 fps input must play back at 10 fps, not as nominal 30 fps samples.
+                times=[float(packet['pts_time']) for packet in json.loads(subprocess.check_output(['ffprobe','-v','error',
+                    '-select_streams','v:0','-show_entries','packet=pts_time','-of','json',str(file)]))['packets']]
+                assert len(times)>5 and .08<(times[-1]-times[0])/(len(times)-1)<.12,times
             run('ffmpeg','-v','error','-i',str(file),'-f','null','-')
             metadata=file.with_suffix('.jsonl')
             run('python3',str(ROOT/'tools/video_telemetry.py'),str(file),'--output',str(metadata))
             rows=[json.loads(line) for line in metadata.read_text().splitlines()]
-            assert len(rows)==int(info['nb_read_frames']) and len(rows)>10
+            assert len(rows)==int(info['nb_read_frames']) and len(rows)>(10 if args.recording == '2160p' else 5)
             assert all(row['gimbal_attitude'] is not None for row in rows)
             assert rows[0]['position']['lat_e7']==-353632610
             assert rows[0]['vehicle_attitude'] is not None
             assert abs(rows[0]['hfov_deg']-54.7)<.001
-        print('PASS native Z1', args.orientation, ': simultaneous 1080p live/4K MISB TS, repeated record start/stop, per-frame FC/gimbal telemetry')
+        print('PASS native Z1', args.orientation, args.recording, ': simultaneous 1080p live/recorded MISB TS, repeated record start/stop, per-frame FC/gimbal telemetry')
     finally:
         app.terminate()
         try: app.wait(timeout=10)

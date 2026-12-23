@@ -267,6 +267,8 @@ int APC_Media_Z1Mini::set_recording(bool active)
         unsigned width, height;
         ca_video_resolution_size(m->config.settings.recording_resolution, &width, &height);
         if (ca_mp4_open(&m->mp4, m->path, width, height, 30) < 0) { result = -1; goto done; }
+        /* The helper drops frames while thermally throttled; time samples from pts. */
+        ca_mp4_use_pts_timing(m->mp4);
         m->wait_key = true;
         atomic_store(&m->recording, true);
     } else {
