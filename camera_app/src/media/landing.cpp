@@ -25,7 +25,7 @@ void APC_Landing::update(APC_Media_Backend *media, ca_backend *gimbal, float hfo
                          const ca_landing_config &config)
 {
     if(_running && (!config.enabled || media!=_media || config.tag_id!=_config.tag_id ||
-                    config.rate_hz!=_config.rate_hz)) close();
+                    config.rate_hz!=_config.rate_hz || config.tag_size_mm!=_config.tag_size_mm)) close();
     if(!config.enabled || !media || !media->tracking_available()) return;
     if(!_running) {
         if(_lock.error()) return;
@@ -75,7 +75,7 @@ void APC_Landing::run()
             { APC_LockGuard guard(_lock); pose=_poses.at(frame.timestamp_ms); vehicle=_vehicle.at(frame.timestamp_ms); }
             last=frame.timestamp_ms;
             ca_landing_result result;
-            const bool ok=vehicle.valid && ca_landing_detect(_detector,frame,pose,vehicle.yaw,_config.tag_id,result);
+            const bool ok=vehicle.valid && ca_landing_detect(_detector,frame,pose,vehicle.yaw,_config.tag_id,_config.tag_size_mm*0.001f,result);
             APC_LockGuard guard(_lock);
             _pending=ok; if(ok) _result=result;
         }
