@@ -87,6 +87,14 @@ int main(int argc, char **argv)
             if (read_exact_fd(3,&first,sizeof(first)) || !first.sequence || first.desired!=1) return 1;
             struct ca_z1_native_header frame_header={CA_Z1_NATIVE_MAGIC,5,1234567,1,0};
             for (unsigned i=0;i<190;i++) {
+                /* The retry is timed, not counted: no retry may arrive for
+                 * the first frames, only once three seconds have passed. */
+                if (i==189) {
+                    fd_set early;
+                    FD_ZERO(&early); FD_SET(3,&early);
+                    struct timeval wait={.tv_sec=3,.tv_usec=100000};
+                    if (select(4,&early,NULL,NULL,&wait)!=0) return 1;
+                }
                 frame_header.stream=i&1U;
                 if (write(3,&frame_header,sizeof(frame_header))!=sizeof(frame_header) ||
                     write(3,"\0\0\0\1\x65",5)!=5) return 1;

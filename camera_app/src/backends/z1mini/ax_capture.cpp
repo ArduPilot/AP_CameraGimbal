@@ -29,6 +29,8 @@
 #include <unistd.h>
 static atomic_bool stopped;
 static atomic_bool throttled;
+/* Encoder channels in use: 1 when the 4K encoder is skipped (--no-4k). */
+static unsigned encoder_channels = 2;
 static atomic_uint overlay_request, overlay_done[2];
 static atomic_int overlay_error;
 static atomic_uint overlay_sequence;
@@ -247,8 +249,10 @@ static void overlay_control(unsigned channel, AX_VIDEO_FRAME_S *frame, FILE *out
     }
     if (error) atomic_store(&overlay_error,error);
     atomic_store(&overlay_done[channel],request);
-    if (request!=overlay_acked && atomic_load(&overlay_done[0])==request &&
-        atomic_load(&overlay_done[1])==request) {
+    bool all_done=true;
+    for (unsigned c=0;c<encoder_channels;c++)
+        all_done=all_done && atomic_load(&overlay_done[c])==request;
+    if (request!=overlay_acked && all_done) {
         struct ca_z1_native_header h={CA_Z1_NATIVE_OVERLAY_MAGIC,0,
             atomic_load(&overlay_sequence),
             (uint32_t)(atomic_load(&overlay_error)),request&1};
@@ -465,6 +469,7 @@ int main(int argc, char **argv) {
     }
     bool framed = !strcmp(argv[1], "fd:3");
     unsigned nchan = (framed && no4k) ? 1 : 2;
+    encoder_channels = nchan;
     unsigned limit = (unsigned)atoi(argv[2]);
     if (!limit && framed)
         limit = ~0U;
