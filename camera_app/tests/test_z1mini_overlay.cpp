@@ -133,9 +133,26 @@ int main(void)
     assert(ftell(out)==before); /* Old work must not acknowledge sequence 4. */
     for (unsigned c=0;c<2;c++) overlay_frame(c,&frame,out,&cache[c]);
     ack(out,4,false,0);
+
+    /* With --no-4k only channel 0 runs; it alone must acknowledge. */
+    encoder_channels=1;
+    request(5,true);
+    long single=ftell(out);
+    overlay_frame(0,&frame,out,&cache[0]);
+    assert(ftell(out)>single);
+    ack(out,5,true,0);
+    request(6,false);
+    overlay_frame(0,&frame,out,&cache[0]);
+    ack(out,6,false,0);
+    request(7,true);
+    fail_allocation=true;
+    overlay_frame(0,&frame,out,&cache[0]);
+    ack(out,7,true,ENOMEM);
+    fail_allocation=false;
+    encoder_channels=2;
     for (unsigned c=0;c<2;c++) ca_overlay_free(cache[c].bits);
     fclose(out);
     close(request_fd); close(3);
-    puts("PASS native overlay: disabled allocation, failed allocation/retry, concurrent request acknowledgement");
+    puts("PASS native overlay: disabled allocation, failed allocation/retry, concurrent request acknowledgement, single-channel acknowledgement");
     return 0;
 }

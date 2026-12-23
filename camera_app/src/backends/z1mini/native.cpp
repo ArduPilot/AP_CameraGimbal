@@ -10,7 +10,15 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000U + (uint64_t)t.tv_nsec / 1000000U;
+}
 
 static int receive_exact(int fd, void *data, size_t size, const atomic_bool *stop)
 {
@@ -74,15 +82,14 @@ int ca_z1_native_receive(const char *helper, const atomic_bool *stop,
     struct ca_z1_overlay_request overlay_request= {};
     size_t overlay_request_offset=0;
     uint32_t next_overlay_sequence=0, awaiting_overlay_sequence=0;
-    unsigned overlay_wait_frames=0;
+    uint64_t overlay_wait_since_ms=0;
     while (!atomic_load(stop)) {
         /* A live helper can lose an acknowledgement while still producing
-         * video. Retry after three seconds of frames rather than leaving the
-         * channel permanently latched busy. */
-        if (awaiting_overlay && overlay_wait_frames >= 180) {
+         * video. Retry after three seconds rather than leaving the channel
+         * permanently latched busy. Elapsed time, not a frame count: the
+         * helper may run one encoder or deliver a reduced frame rate. */
+        if (awaiting_overlay && monotonic_ms()-overlay_wait_since_ms >= 3000U)
             awaiting_overlay=false;
-            overlay_wait_frames=0;
-        }
         if (overlay && overlay_supported && !awaiting_overlay && !pending_overlay &&
             atomic_load(&overlay->applied)==-EINPROGRESS) {
             if (++next_overlay_sequence==0) ++next_overlay_sequence;
@@ -103,7 +110,7 @@ int ca_z1_native_receive(const char *helper, const atomic_bool *stop,
                 if (overlay_request_offset==sizeof(overlay_request)) {
                     awaiting_overlay=true;
                     awaiting_overlay_sequence=overlay_request.sequence;
-                    overlay_wait_frames=0;
+                    overlay_wait_since_ms=monotonic_ms();
                     pending_overlay=false;
                 }
             } else if (sent<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR) {
@@ -137,7 +144,6 @@ int ca_z1_native_receive(const char *helper, const atomic_bool *stop,
                     ca_log("Z1 video overlay request failed: %s", strerror((int)header.key));
             }
             awaiting_overlay=false;
-            overlay_wait_frames=0;
             continue;
         }
         if (header.magic==CA_Z1_NATIVE_AE_MAGIC) {
@@ -176,7 +182,6 @@ int ca_z1_native_receive(const char *helper, const atomic_bool *stop,
         }
         if (receive_exact(sockets[0], frame, header.size, stop)) break;
         publish(opaque, frame, header.size, header.pts, header.key != 0, header.stream);
-        if (awaiting_overlay && overlay_wait_frames < 180) overlay_wait_frames++;
     }
     if (atomic_load(stop)) result = 0;
     free(frame);
