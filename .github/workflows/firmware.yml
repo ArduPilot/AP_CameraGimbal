@@ -76,6 +76,7 @@ jobs:
           build/environment/bin/python3 tests/test_z1mini.py
           build/environment/bin/python3 tests/test_z1mini_4k.py
           build/environment/bin/python3 tests/test_z1mini_4k.py --orientation inverted
+          build/environment/bin/python3 tests/test_z1mini_4k.py --recording 1080p
 
   exposure:
     runs-on: ubuntu-24.04
