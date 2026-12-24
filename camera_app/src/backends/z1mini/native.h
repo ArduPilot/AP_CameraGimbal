@@ -14,7 +14,7 @@
  * The helper exclusively owns the AX pipeline. */
 #define CA_Z1_NATIVE_MAGIC UINT32_C(0x34363248)
 /* Parent sends a sequenced request on the same duplex socket; the helper
- * replies with that sequence only after both encoders have applied it. */
+ * replies with that sequence only after all active encoders have applied it. */
 struct ca_z1_overlay_control { atomic_int desired, applied; };
 struct ca_z1_overlay_request {
     uint32_t sequence;
