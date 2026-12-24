@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import urllib.parse
 
@@ -170,6 +171,9 @@ def manual_mock():
         data, peer = manual_socket.recvfrom(1024)
         magic, action, token, value, result = struct.unpack("=II16sfi", data)
         assert magic == 0x4d434131
+        if action in (15, 16, 17):
+            manual_socket.sendto(struct.pack("=II16sfi", magic, action, token, 54.25, action-15), peer)
+            continue
         assert action == 1 or token == manual_token
         manual_events.append((action, value))
         if action == 9:
@@ -214,10 +218,13 @@ listener.bind(("127.0.0.1", 0))
 port = listener.getsockname()[1]
 listener.close()
 
+# The parent checks logs only after shutdown. A full stderr pipe would
+# otherwise block the server while it reports an interrupted upload.
+server_log = tempfile.TemporaryFile(mode="w+")
 server = subprocess.Popen(
     [str(binary), "-p", str(port)],
     stdout=subprocess.PIPE,
-    stderr=subprocess.PIPE,
+    stderr=server_log,
     text=True,
     env={
         **os.environ,
@@ -697,6 +704,7 @@ try:
     subprocess.run(["node", "--check"], input=body, check=True)
     status, body, _ = request("GET", "/", "initial-password")
     assert status == 200 and b"SoC temperature" in body and b"64.3 &deg;C" in body
+    assert b"Gyro temperature</th><td>54.25 &deg;C" in body
     assert b"Firmware version</th><td id=firmware-version>" in body
     assert b" (<span id=firmware-git-hash>" in body
     assert b"id=time-sync" in body and b">Sync</button>" in body
@@ -710,6 +718,10 @@ try:
 
     status, body, _ = request("GET", "/parameters", "initial-password")
     assert status == 200 and b"<h1>Parameters</h1>" in body
+    assert b"<button type=button id=gyro-calibrate " in body and b">Calibrate Gyro</button>" in body
+    assert form('/gyro/calibrate', 'initial-password', '0' * 64, {})[0] == 403
+    assert form('/gyro/calibrate', 'initial-password', csrf, {})[0] == 202
+    assert request('GET', '/gyro/status', 'initial-password')[:2] == (200, b'Gyro calibration saved.')
     assert b'name="mavlink_tcp_port"' in body and b'value="16001"' in body
     assert b'name="mavlink_system_id" id="mavlink_system_id" type=number min="0" max="255" step="1" value="0"' in body
     assert b'<option value="100" selected>Camera 1 (100)</option>' in body
@@ -803,6 +815,9 @@ try:
         "network_video1_uri": "",
         "network_video2_uri": "",
         "network_video3_uri": "",
+        "cal_mount_roll": "0",
+        "cal_mount_pitch": "-5",
+        "cal_mount_yaw": "0",
         "action": "save",
     }
     replacement_parameters.update({f"cal_{lens}_{field}": "10000" if field=="focal" else "0"
@@ -818,6 +833,7 @@ try:
         "/parameters", "initial-password", csrf, replacement_parameters
     )
     assert status == 200 and b"Parameters saved" in body, (status, body.decode())
+    assert b'id="cal_mount_pitch" type=number min="-30" max="30" step="0.01" value="-5.00"' in body
     assert b'id="cal_thermal_id" type=number min="0" max="2147483647" step="1" value="2147483611"' in body
     status, _, headers = form("/survey", "initial-password", csrf, {"survey_mode": "2"})
     assert status == 303 and headers["Location"] == "/parameters#survey"
@@ -911,7 +927,9 @@ try:
     assert b'Secondary IPv4 address/prefix' in loaded_proxy
     assert b'placeholder="192.168.2.97/24"' not in loaded_proxy
     assert b'For example 192.168.144.27/24' in loaded_proxy
-    for changes in ({"network_primary_address": "192.168.2.97"},
+    for changes in ({"cal_mount_pitch": "-500"}, {"cal_wide_roll": "30.001"},
+                    {"cal_zoom_pan": "-30.01"}, {"cal_thermal_tilt": "nan"},
+                    {"network_primary_address": "192.168.2.97"},
                     {"network_primary_address": "192.0.2.0/24"},
                     {"network_primary_address": "192.0.2.255/24"},
                     {"network_primary_address": "192.0.2.25/24"},
@@ -1377,7 +1395,9 @@ finally:
         server.kill()
         server.wait()
     if server.returncode not in (0, -15):
-        print(server.stderr.read(), file=sys.stderr)
+        server_log.seek(0)
+        print(server_log.read(), file=sys.stderr)
+    server_log.close()
     camera_stop.set()
     camera_socket.close()
     camera_thread.join(timeout=1)

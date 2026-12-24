@@ -240,7 +240,7 @@ struct ca_mavlink_server {
     uint32_t flight_mode;
     uint64_t log_retry_ms, log_snapshot_ms, log_status_ms;
     bool log_snapshot_valid;
-    int logged_saved[128], logged_applied[128];
+    double logged_saved[128], logged_applied[128];
     float logged_camera[128];
     struct ca_log_mode logged_mode;
     uint64_t vehicle_heartbeat_ms;
@@ -1596,10 +1596,19 @@ static void request_telemetry_intervals(struct ca_mavlink_server *server,
     }
 }
 
+static int send_tracking_rate(ca_mavlink_server *server, float pitch, float yaw)
+{
+#if APCAM_HAVE_PRIVATE_RATE
+    if (server->settings.tracking_method == CA_TRACK_PRIVATE_RATE)
+        return ca_backend_set_private_rates(server->backend, pitch, yaw);
+#endif
+    return ca_backend_set_gimbal_rates(server->backend, pitch, yaw);
+}
+
 static void stop_tracking_rate(struct ca_mavlink_server *server)
 {
     if (server->tracking_rate_active)
-        (void)ca_backend_set_gimbal_rates(server->backend, 0, 0);
+        (void)send_tracking_rate(server, 0, 0);
     if (server->tracking_rate_active) ca_binlog_message("Tracking rate stopped");
     server->tracking_rate_active = false;
     server->last_tracking_rate_ms = 0;
@@ -1623,7 +1632,7 @@ static void update_target_location(struct ca_mavlink_server *server, uint64_t no
         return;
     }
     if (server->manual_control && *server->manual_control) return;
-    bool rate = survey_running(server) || server->settings.tracking_method == CA_TRACK_RATE;
+    const bool rate = survey_running(server) || server->settings.tracking_method != CA_TRACK_ANGLE;
     unsigned interval = rate ? 50U : TARGET_LOCATION_INTERVAL_MS;
     if (!server->target_location_active || !server->settings.position_targeting) {
         stop_tracking_rate(server);
@@ -1690,8 +1699,13 @@ static void update_target_location(struct ca_mavlink_server *server, uint64_t no
     const float minimum[2] = {APCAM_GIMBAL_PITCH_MIN * radians, APCAM_GIMBAL_YAW_MIN * radians};
     const float maximum[2] = {APCAM_GIMBAL_PITCH_MAX * radians, APCAM_GIMBAL_YAW_MAX * radians};
     float output[2], command[2];
-    const float minimum_rate[2] = {APCAM_TRACKING_MIN_PITCH_RATE * radians,
-                                  APCAM_TRACKING_MIN_YAW_RATE * radians};
+    float minimum_rate[2] = {APCAM_TRACKING_MIN_PITCH_RATE * radians,
+                             APCAM_TRACKING_MIN_YAW_RATE * radians};
+#if APCAM_TARGET == APCAM_TARGET_MT11
+    // The private path moves at one count. Only pulse below that speed.
+    if (server->settings.tracking_method == CA_TRACK_PRIVATE_RATE)
+        minimum_rate[0] = minimum_rate[1] = radians;
+#endif
     for (unsigned i = 0; i < 2; i++) {
         if (desired[i] < minimum[i] || desired[i] > maximum[i]) feed_forward[i] = 0;
         desired[i] = fminf(maximum[i], fmaxf(minimum[i], desired[i]));
@@ -1732,7 +1746,7 @@ static void update_target_location(struct ca_mavlink_server *server, uint64_t no
             .d=0, .output=output[i]/radians,
             .dt=dt, .age=(now-attitude.timestamp_ms)*.001f);
     }
-    if (ca_backend_set_gimbal_rates(server->backend, command[0], command[1]) == 0) {
+    if (send_tracking_rate(server, command[0], command[1]) == 0) {
         server->tracking_rate_active = true;
         server->last_tracking_rate_ms = now;
         memcpy(server->tracking_rate, output, sizeof(output));
@@ -2443,6 +2457,11 @@ static void handle_global_position_int(
     }
 }
 
+bool ca_mavlink_server_armed(const ca_mavlink_server *server)
+{
+    return server && server->have_vehicle_armed && server->vehicle_armed;
+}
+
 void ca_mavlink_server_suspend_gimbal(struct ca_mavlink_server *server)
 {
     /* Preserve the ROI for release, but discard its controller history. */
@@ -2627,7 +2646,7 @@ static void send_parameter(struct ca_mavlink_server *server, size_t index)
     value.param_value = (float)ca_config_param_get(&server->parameters, index);
     value.param_count = (uint16_t)ca_config_param_count();
     value.param_index = (uint16_t)index;
-    value.param_type = MAV_PARAM_TYPE_INT32;
+    value.param_type = ca_config_param_is_degrees(index) ? MAV_PARAM_TYPE_REAL32 : MAV_PARAM_TYPE_INT32;
     const char *name = ca_config_param_name(index);
     memcpy(value.param_id, name, strlen(name));
     (void)mavlink_msg_param_value_encode_status(server->system_id,
@@ -2749,7 +2768,7 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
     }
     if (!next->position_targeting) server->target_location_active = false;
     for (size_t i=0;i<ca_config_param_count();i++) {
-        int value=ca_config_param_get(next,i);
+        double value=ca_config_param_get(next,i);
         if (value!=ca_config_param_get(&previous,i))
             ca_binlog_parameter(ca_config_param_name(i),value,true);
     }
@@ -2804,7 +2823,7 @@ static int apply_camera_config(struct ca_mavlink_server *server, size_t index, d
         parameter_status(server, "Parameter could not be saved");
         return -1;
     }
-    ca_binlog_parameter(ca_config_param_name(index),value,false);
+    ca_binlog_parameter(ca_config_param_name(index),ca_config_param_get(&server->parameters,index),false);
     if (had_id && ca_config_param_get(&server->parameters, id) == 0) {
         send_parameter(server, id);
         const int ext_id = ca_camera_param_find(ca_config_param_name(id));
@@ -2891,7 +2910,7 @@ static void reload_config(struct ca_mavlink_server *server, uint64_t now)
     return;
 #else
     for (size_t i=0;i<ca_config_param_count();i++) {
-        int value=ca_config_param_get(&desired,i);
+        double value=ca_config_param_get(&desired,i);
         if (value!=ca_config_param_get(&server->parameters,i))
             ca_binlog_parameter(ca_config_param_name(i),value,false);
     }
@@ -3107,8 +3126,8 @@ static void update_binlog(struct ca_mavlink_server *server, bool allow_stop)
     if (!server->log_snapshot_valid || now-server->log_snapshot_ms>=100) {
         server->log_snapshot_ms=now;
         for (size_t i=0;i<ca_config_param_count() && i<128;i++) {
-            int saved=ca_config_param_get(&server->parameters,i);
-            int applied=ca_config_param_get(&server->settings,i);
+            double saved=ca_config_param_get(&server->parameters,i);
+            double applied=ca_config_param_get(&server->settings,i);
             if (!server->log_snapshot_valid || server->logged_saved[i]!=saved)
                 ca_binlog_parameter(ca_config_param_name(i),saved,false);
             if (!server->log_snapshot_valid || server->logged_applied[i]!=applied)
@@ -3282,7 +3301,8 @@ static uint8_t handle_ext_parameter(struct ca_mavlink_server *server,
                 ack.param_result = PARAM_ACK_ACCEPTED;
                 /* ACK reports the accepted command value. Subsequent reads
                  * return actual state (including action reset/readback). */
-                current = requested;
+                current = p.operation == CA_CAMERA_CONFIG ?
+                    ca_config_param_get(&server->parameters, p.config_index) : requested;
             } else ack.param_result = PARAM_ACK_FAILED;
         }
     }
@@ -3890,6 +3910,38 @@ static void update_zoom(struct ca_mavlink_server *server, uint64_t now)
     }
 }
 
+#if APCAM_TARGET == APCAM_TARGET_MT11
+// The controller expects the attitude and gyro of its fixed base, before the
+// gimbal joints. Rotate only the outgoing copy. Position and velocity are earth referenced.
+static void apply_gimbal_mount(const ca_gimbal_mount &mount, ca_vehicle_state &state)
+{
+    if (!(mount.roll || mount.pitch || mount.yaw)) return;
+
+    constexpr double rad_per_cd = M_PI / 18000;
+    ca_rotation::Matrix aircraft, base_to_aircraft, base{};
+    const float *a = state.attitude_rad;
+    ca_rotation::rotation(a[0], a[1], a[2], aircraft);
+    ca_rotation::rotation(mount.roll * rad_per_cd, mount.pitch * rad_per_cd,
+                          mount.yaw * rad_per_cd, base_to_aircraft);
+    // R_NED_base = R_NED_aircraft * R_aircraft_base. Body rates change
+    // coordinates in the opposite direction, with the transpose.
+    double rates[3]{};
+    for (unsigned j = 0; j < 3; j++) {
+        for (unsigned k = 0; k < 3; k++) {
+            for (unsigned i = 0; i < 3; i++)
+                base[i][j] += aircraft[i][k] * base_to_aircraft[k][j];
+            rates[j] += base_to_aircraft[k][j] * state.rates_rad_s[k];
+        }
+    }
+    double roll, pitch, yaw;
+    ca_rotation::euler(base, roll, pitch, yaw);
+    state.attitude_rad[0] = roll;
+    state.attitude_rad[1] = pitch;
+    state.attitude_rad[2] = yaw;
+    for (unsigned i = 0; i < 3; i++) state.rates_rad_s[i] = rates[i];
+}
+#endif
+
 #if APCAM_HAVE_SIYI
 static bool gimbal_position_valid(const struct ca_mavlink_server *server, uint64_t now)
 {
@@ -3935,6 +3987,9 @@ static void update_gimbal_vehicle_state(struct ca_mavlink_server *server, uint64
         state.velocity_ned_m_s[1] = server->vehicle_ve_m_s;
         state.velocity_ned_m_s[2] = server->vehicle_vd_m_s;
     }
+#if APCAM_TARGET == APCAM_TARGET_MT11
+    apply_gimbal_mount(server->settings.gimbal_mount, state);
+#endif
     (void)ca_backend_send_vehicle_state(server->backend, &state);
 }
 #endif
