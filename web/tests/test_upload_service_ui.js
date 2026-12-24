@@ -29,6 +29,12 @@ check(shown(p) === 'gdrive', 'switches to Google Drive: ' + shown(p));
 p.change('dropbox');
 check(shown(p) === 'dropbox', 'switches back to Dropbox: ' + shown(p));
 check(shown(page('gdrive', ['gdrive', 'dropbox'])) === 'gdrive', 'Google Drive selected at the start');
+const q = page('tus', ['gdrive', 'dropbox', 'tus']);
+check(shown(q) === 'tus', 'the file server is shown when it is the saved service: ' + shown(q));
+q.change('dropbox');
+check(shown(q) === 'dropbox', 'switches from the file server to Dropbox: ' + shown(q));
+q.change('tus');
+check(shown(q) === 'tus', 'switches back to the file server: ' + shown(q));
 // A page without the setting or the blocks is left alone.
 new Function('document', code)({ getElementById: () => null, querySelectorAll: () => [] });
 console.log(bad ? 'FAIL upload service UI: ' + bad + ' problems' : 'PASS upload service dropdown shows only the selected service\'s credentials');

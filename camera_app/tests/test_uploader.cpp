@@ -346,6 +346,35 @@ static void unusable_settings(void)
     }
 }
 
+static void unreadable_credentials(void)
+{
+    struct ca_upload_settings s = good_settings();
+    put_text(s.config_path, sizeof(s.config_path), g_dir); /* fopen succeeds but reading a directory fails */
+    put_text(s.service, sizeof(s.service), "tus");
+    put_text(s.credentials_section, sizeof(s.credentials_section), "tus");
+    s.after_upload = CA_UPLOAD_DELETE;
+    struct ca_uploader *u = start(s, MODE_OK);
+    ca_uploader_periodic(u, 1000, false);
+    assert(ca_uploader_status(u)->state == CA_UPLOAD_DISABLED);
+    assert(has(ca_uploader_status(u)->reason, "settings unreadable") && g_creates == 0);
+    ca_uploader_destroy(u);
+
+    /* Without a section check, the job itself must still refuse unreadable settings. */
+    s.credentials_section[0] = '\0';
+    u = start(s, MODE_OK);
+    wait_for(u, CA_UPLOAD_BACKOFF, 1000);
+    assert(has(ca_uploader_status(u)->last_error, "settings unreadable") && g_creates == 0);
+    assert(exists("capture/a.jpg") && exists("record/c.mp4"));
+    ca_uploader_destroy(u);
+
+    put_text(s.service, sizeof(s.service), "gdrive");
+    u = start(s, MODE_OK);
+    wait_for(u, CA_UPLOAD_BACKOFF, 1000);
+    assert(has(ca_uploader_status(u)->last_error, "settings unreadable") && g_creates == 0);
+    assert(exists("capture/a.jpg") && exists("record/c.mp4"));
+    ca_uploader_destroy(u);
+}
+
 static void full_scan(void)
 {
     struct ca_upload_settings s = good_settings();
@@ -839,6 +868,40 @@ static void one_scan_one_service(void)
         assert(g_service == "gdrive");
     }
     ca_uploader_destroy(u);
+}
+
+static void switch_to_tus_without_lookup(void)
+{
+    struct ca_upload_settings s = good_settings();
+    under(s.config_path, sizeof(s.config_path), g_dir, "switch.conf");
+    FILE *f = fopen(s.config_path, "w");
+    assert(f);
+    fputs("[gdrive]\ntoken = drive\n  [ tus ]\ntoken = tus\nstat_path =\n", f);
+    fclose(f);
+    put_text(s.service, sizeof(s.service), "gdrive");
+    put_text(s.credentials_section, sizeof(s.credentials_section), "gdrive");
+    s.what = CA_UPLOAD_PHOTOS;
+    struct ca_uploader *u = start(s, MODE_SLOW);
+    uint64_t now = 1000;
+    ca_uploader_periodic(u, now, false);
+    wait_for_put(u, now);
+    put_text(s.service, sizeof(s.service), "tus");
+    put_text(s.credentials_section, sizeof(s.credentials_section), "tus");
+    s.after_upload = CA_UPLOAD_DELETE;
+    ca_uploader_configure(u, &s);
+    g_release = true;
+    wait_for(u, CA_UPLOAD_WAITING, now);
+    assert(exists("capture/a.jpg") && exists("capture/sub/b.jpg"));
+
+    s.what = CA_UPLOAD_PHOTOS | CA_UPLOAD_RECORDINGS;
+    ca_uploader_configure(u, &s);
+    ca_uploader_scan_now(u, now);
+    ca_uploader_periodic(u, now, false);
+    wait_for(u, CA_UPLOAD_WAITING, now);
+    assert(g_creates == 3 && put_count() == 5);
+    assert(exists("capture/a.jpg") && exists("capture/sub/b.jpg") && exists("record/c.mp4"));
+    ca_uploader_destroy(u);
+    unlink(s.config_path);
 }
 
 static void stops_when_armed(void)
@@ -1460,6 +1523,7 @@ int main(void)
     fclose(f);
 
     unusable_settings();
+    unreadable_credentials();
     full_scan();
     chooses_the_service();
     built_in_certificates();
@@ -1488,6 +1552,7 @@ int main(void)
     scan_now_overrides_armed();
     service_named_is_the_running_one();
     one_scan_one_service();
+    switch_to_tus_without_lookup();
     waits_for_a_slow_stop();
     backoff();
     one_bad_file();

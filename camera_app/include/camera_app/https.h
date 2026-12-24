@@ -53,6 +53,7 @@ struct ca_https_req {
     /* Called as body bytes are sent (optional), to report progress. */
     void (*progress)(void *user, uint64_t sent);
     void *progress_user;
+    bool no_replay;              /* never repeat this request on a new connection after a lost one (a creation) */
 };
 
 struct ca_https_response {
@@ -60,6 +61,7 @@ struct ca_https_response {
     char location[512];          /* Location header, or "" */
     char range[64];              /* Range header, or "" (a 308 resume reply) */
     char retry_after[16];        /* Retry-After header, or "" */
+    char upload_offset[24];      /* Upload-Offset header (tus), or "" */
     char *body;                  /* caller's buffer, always NUL-terminated if body_capacity > 0 */
     size_t body_capacity;
     size_t body_length;

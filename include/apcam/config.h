@@ -235,6 +235,7 @@ enum ca_upload_what {
 enum ca_upload_service {
     CA_UPLOAD_SERVICE_GDRIVE = 0,
     CA_UPLOAD_SERVICE_DROPBOX = 1,
+    CA_UPLOAD_SERVICE_TUS = 2,
 };
 enum ca_upload_after_mode {
     CA_UPLOAD_AFTER_KEEP = 0,
