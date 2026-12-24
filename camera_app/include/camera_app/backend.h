@@ -51,6 +51,7 @@ struct ca_backend_config {
     const bool *manual_control, *manual_command;
     const char *name;
     const char *uart_device;
+    const char *lidar_device; /* C13 laser UART; NULL for the default */
     ca_siyi_emit_fn emit;
     void *emit_opaque;
     /* Raw external UART bytes delegated by the SIYI MCU. */
