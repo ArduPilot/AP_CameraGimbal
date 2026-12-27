@@ -1,10 +1,14 @@
-// Query the WN2640's frame extrema with the C13's installed infrared SDK.
-// This short-lived process owns its handles and file descriptors for one read.
+// Query and control the WN2640 with the C13's installed infrared SDK.
+// This short-lived process owns its handles and file descriptors for one request.
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 struct frame_extrema {
@@ -48,9 +52,37 @@ static int start_video(void *lib, void *commands)
     return 1;
 }
 
+// Selects the module's palette if value is not NULL, then prints the one in use.
+static int palette(void *lib, void *commands, const char *value)
+{
+    int (*get)(void *, int *) = dlsym(lib, "basic_palette_idx_get");
+    int (*set)(void *, int) = dlsym(lib, "basic_palette_idx_set");
+    int current = -1;
+    if (!get || !set || get(commands, &current)) return 1;
+    if (value) {
+        const int wanted = atoi(value);
+        if (current != wanted && set(commands, wanted)) return 1;
+        for (unsigned attempt = 0; current != wanted && attempt < 5; ++attempt) {
+            usleep(50000);
+            if (get(commands, &current)) return 1;
+        }
+        if (current != wanted) {
+            fprintf(stderr, "thermal palette is %d after setting %d\n", current, wanted);
+            return 1;
+        }
+    }
+    printf("%d\n", current);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--start-video"))) return 2;
+    const bool video = argc == 2 && !strcmp(argv[1], "--start-video");
+    const bool colours = (argc == 2 || argc == 3) && !strcmp(argv[1], "--palette");
+    if (argc != 1 && !video && !colours) return 2;
+    // One process at a time: a command is several I2C transfers.
+    const int lock = open("/dev/i2c-1", O_RDONLY | O_CLOEXEC);
+    if (lock >= 0) flock(lock, LOCK_EX);
     void *cam = dlopen("libircam.so", RTLD_NOW | RTLD_GLOBAL);
     void *bus = dlopen("libiri2c.so", RTLD_NOW | RTLD_GLOBAL);
     void *cmd = dlopen("libircmd.so", RTLD_NOW);
@@ -67,7 +99,8 @@ int main(int argc, char **argv)
     if (!transport || open_bus(transport, "/dev/i2c-1") != 0) return 1;
     void *commands = make_command(control);
     if (!commands) return 1;
-    if (argc == 2) return start_video(cmd, commands);
+    if (video) return start_video(cmd, commands);
+    if (colours) return palette(cmd, commands, argc == 3 ? argv[2] : NULL);
     struct frame_extrema v = {.maximum_c = NAN, .minimum_c = NAN};
     if (read_extrema(commands, &v) != 0 ||
         !isfinite(v.minimum_c) || !isfinite(v.maximum_c) || v.minimum_c <= -273.15f ||
