@@ -49,6 +49,10 @@ says the vehicle is, so the EKF keeps GPS as its source: the flow cannot be
 checked against a position derived from itself. Logs are retained in
 `build/optical-flow-test`.
 
+`make -f tools/dev.mk landing-test` runs the AprilTag landing detector host test
+on a synthetic tag and the stub test. See [AprilTag landing target](../sitl/README.md#apriltag-landing-target)
+for build and configuration instructions and the ArduCopter SITL landing test.
+
 To additionally load and exercise the in-development MAVProxy generic camera
 module against the MT11 and both ArduPilot `NET_P1` transports, run:
 

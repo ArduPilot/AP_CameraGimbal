@@ -599,6 +599,64 @@ With an ArduPilot SITL checkout, `make -f tools/dev.mk ardupilot-optical-flow-te
 flies ArduCopter over the terrain video and compares the flow ArduPilot
 receives with the flight; see [ArduPilot camera integration tests](../tests/README.md).
 
+## AprilTag landing target
+
+The optional detector finds tag36h11 AprilTags on the image tracking luma and
+sends `LANDING_TARGET` to the flight controller route at up to `rate_hz`.
+It uses type vision fiducial (`LANDING_TARGET_TYPE_VISION_FIDUCIAL`), frame
+`MAV_FRAME_LOCAL_FRD`, angles only and `position_valid=0`.
+
+Fetch the detector with `make -f tools/dev.mk apriltag`, then build with
+`APRILTAG_ROOT=build/deps/apriltag`. For SITL and firmware respectively:
+
+```sh
+make sitl CAMERA=z1mini APRILTAG_ROOT=$PWD/build/deps/apriltag
+make z1mini APRILTAG_ROOT=$PWD/build/deps/apriltag
+```
+
+Without it the camera builds a stub and never sends the message. Configuration
+is in `camera.ini` only, in `[landing]`: `enabled` defaults to 0 (off);
+`tag_id` defaults to -1 (largest visible tag), or selects an ID from 0 to 586;
+`rate_hz` is 1-15 (default 10); `tag_size_mm` is 0-5000 (default 0, no distance).
+A nonzero size is the length of the tag's black border edge in millimetres,
+and makes the camera also report distance. To enable detection:
+
+```ini
+[landing]
+enabled=1
+tag_id=-1
+rate_hz=10
+tag_size_mm=0
+```
+
+On ArduPilot set `PLND_ENABLED 1`, `PLND_TYPE 1` (MAVLink), leave
+`PLND_ORIENT` at its default (down), and set `PLND_YAW_ALIGN 0`: the angles
+are already level and heading-aligned. With `tag_size_mm 0`, ArduPilot needs
+a rangefinder.
+
+- Distance is estimated from the tag's edge length in the image, not a full
+  pose solution. ArduPilot uses a reported distance in preference to its rangefinder.
+- With `tag_id -1`, the largest tag is chosen each frame.
+- It shares frames with image tracking and optical flow; running them together
+  has not been measured.
+- Only Z1-Mini has been tried on hardware: bench detection and ArduPilot target
+  acquisition only, no flight.
+
+`make -f tools/dev.mk landing-test` runs host tests with the real detector on a
+synthetic tag and with the stub build.
+
+`sitl/test_precland_ardupilot.py` flies ArduCopter SITL to a pad in the Linux
+SITL container; it needs pymavlink, the terrain renderer dependencies, a detector
+build at `build/z1mini-sitl` (`--camera-build` to override), ArduCopter at
+`build/ardupilot/build/sitl/bin/arducopter` (`--arducopter` to override),
+`build/ardupilot/Tools/autotest/default_params/copter.parm`, and free ports 5760/5762.
+By default it runs both `plnd_on` (precision landing enabled) and `baseline`
+(disabled), using camera detections rather than synthetic messages; `--case`
+selects either case or `all`, and `--output` selects the artifact directory.
+Passing requires a completed `plnd_on` landing within 0.5 m of the pad, more
+than 20 target messages and no case or worker errors; baseline-only runs report
+results but exit nonzero.
+
 ## Network capture tests
 
 Network capture is available on all physical camera targets and Linux SITL.

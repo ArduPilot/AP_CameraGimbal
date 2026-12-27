@@ -139,6 +139,14 @@ ardupilot-mavlink-test:
 ardupilot-optical-flow-test:
 	+tests/run_ardupilot_optical_flow_test.sh
 
+APRILTAG_ROOT ?= $(abspath build/deps/apriltag)
+.PHONY: apriltag landing-test
+apriltag:
+	tools/bootstrap_apriltag.sh '$(APRILTAG_ROOT)'
+
+landing-test: apriltag
+	+$(MAKE) -C camera_app landing-test landing-stub-test APRILTAG_ROOT='$(APRILTAG_ROOT)'
+
 mavproxy-camera-test:
 	@test -n "$(MAVPROXY_REPO)" || { \
 		echo 'Set MAVPROXY_REPO to the MAVProxy worktree' >&2; exit 2; \
