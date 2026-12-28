@@ -447,7 +447,8 @@
     fore_wide: 'Forward row: left → centre → right, repeating. Rear distance is unused.',
     port: 'Left side: fore-left → left → rear-left, repeating. Uses forward and rear distances.',
     starboard: 'Right side: fore-right → right → rear-right, repeating. Uses forward and rear distances.',
-    aft_only: 'Straight behind: near → middle → far, at 1×, 2× and 3× rear distance (rounded to ground rows with fixed-row aiming). Three pitch angles with no lateral sweep. Forward distance is unused.'
+    aft_only: 'Straight behind: near → middle → far, at 1×, 2× and 3× rear distance (rounded to ground rows with fixed-row aiming). Three pitch angles with no lateral sweep. Forward distance is unused.',
+    radar: 'Sweeps the gimbal between its yaw limits, left then right, repeating, with pitch level. Uses the Radar yaw rate; no position or terrain needed.'
   };
   function update() {
     document.getElementById('survey-pattern-description').textContent = descriptions[pattern.value];
