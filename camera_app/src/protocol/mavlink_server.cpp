@@ -220,6 +220,7 @@ struct ca_mavlink_server {
     float target_alt_amsl_m;
     bool have_vehicle_armed;
     bool vehicle_armed;
+    bool survey_autostarted; // Survey was started by arming, so disarming stops it
     bool have_vehicle_attitude;
     bool have_vehicle_position;
     bool gimbal_information_announced;
@@ -269,6 +270,7 @@ static bool survey_acquiring(ca_mavlink_server *,float,float,const ca_gimbal_att
 static uint8_t set_camera_mode(ca_mavlink_server *, unsigned);
 static bool survey_ready(ca_mavlink_server *);
 static void survey_pause(ca_mavlink_server *, const char *);
+static void survey_arming(ca_mavlink_server *, bool, bool);
 static void survey_message(ca_mavlink_server *,const mavlink_message_t *);
 static uint8_t survey_capture_start(ca_mavlink_server *, int32_t, float);
 
@@ -2070,7 +2072,8 @@ static uint8_t handle_camera_command(struct ca_mavlink_server *server,
         if (count < 0 || !isfinite(params[1]) || params[1] < 0.0f) {
             return MAV_RESULT_DENIED;
         }
-        if(server->camera_mode==CAMERA_MODE_IMAGE_SURVEY) {
+        // the radar pattern takes no survey images: a trigger is an ordinary capture
+        if(server->camera_mode==CAMERA_MODE_IMAGE_SURVEY && server->settings.survey.pattern!=CA_SURVEY_RADAR) {
             return survey_capture_start(server,count,params[1]);
         }
         server->next_image_index = index + 1;
@@ -2089,7 +2092,7 @@ static uint8_t handle_camera_command(struct ca_mavlink_server *server,
         return capture_one(server, index);
     }
     case MAV_CMD_IMAGE_STOP_CAPTURE:
-        survey_pause(server,"survey paused: capture stopped");
+        if(server->settings.survey.pattern!=CA_SURVEY_RADAR) survey_pause(server,"survey paused: capture stopped");
         server->captures_remaining = 0;
         server->capture_interval_s = 0.0f;
         broadcast_capture_status(server);
@@ -2678,7 +2681,7 @@ static bool live_config_parameter(size_t index)
     return name && (!strncmp(name,"CAM_",4) ||
                     !strcmp(name,"RAW_STREAM_FPS") || !strcmp(name,"RAW_RECORD_FPS") ||
                     !strcmp(name,"LOG_DISARMED") || !strcmp(name,"REC_AUTOSTART") ||
-                    !strncmp(name,"CAL_",4) || !strncmp(name,"SURV_",5) || !strcmp(name,"OSD_CROSS") || !strcmp(name,"OSD_RECORD") ||
+                    !strncmp(name,"CAL_",4) || !strncmp(name,"SURV_",5) || !strcmp(name,"RADAR_RATE") || !strcmp(name,"OSD_CROSS") || !strcmp(name,"OSD_RECORD") ||
                     !strcmp(name,"MAV_POS_TARGET") || !strcmp(name,"MAV_GMB_STATE") || !strcmp(name,"TRACK_METHOD") || !strcmp(name,"THERMAL_PALETTE") || !strcmp(name,"THERMAL_HFOV_CD") || !strcmp(name,"OSD_THERMAL_FOV") ||
                     !strncmp(name,"DET_",4));
 #else
@@ -2712,6 +2715,8 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
     /* A media reopen can take seconds. Do not leave a moving rate command
      * running while the event loop cannot service tracking or feedback. */
     if (pipeline && !was_recording) stop_tracking_rate(server);
+    // The radar sweep is a rate command too, and a failed reconfigure would leave it running.
+    if (pipeline) survey_pause(server,"survey paused: configuration changed");
     if (ca_media_configure(server->media, next) < 0) return -1;
     bool record = was_recording;
     if (next->autorecord != previous.autorecord) {
@@ -2754,7 +2759,8 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
         if (value!=ca_config_param_get(&previous,i))
             ca_binlog_parameter(ca_config_param_name(i),value,true);
     }
-    if(memcmp(&next->survey,&previous.survey,sizeof(next->survey)) || !next->position_targeting || pipeline)
+    if(memcmp(&next->survey,&previous.survey,sizeof(next->survey)) ||
+       (!next->position_targeting && next->survey.pattern!=CA_SURVEY_RADAR) || pipeline)
         survey_pause(server,"survey paused: configuration changed");
     ca_calibration_reload(*next);
 #if APCAM_HAVE_SIYI
@@ -3426,6 +3432,7 @@ static void process_message(struct ca_mavlink_server *server,
         message->compid == MAV_COMP_ID_AUTOPILOT1) {
         bool armed = (mavlink_msg_heartbeat_get_base_mode(message) &
                       MAV_MODE_FLAG_SAFETY_ARMED) != 0U;
+        const bool was_armed = server->have_vehicle_armed && server->vehicle_armed;
         server->have_vehicle_armed = true;
         server->vehicle_armed = armed;
 #if APCAM_HAVE_UPLOAD
@@ -3452,6 +3459,7 @@ static void process_message(struct ca_mavlink_server *server,
                        server->system_id, armed ? "armed" : "disarmed");
             }
         }
+        survey_arming(server, was_armed, armed);
     }
     survey_message(server,message);
     if (message->msgid == MAVLINK_MSG_ID_HEARTBEAT) update_binlog(server, true);

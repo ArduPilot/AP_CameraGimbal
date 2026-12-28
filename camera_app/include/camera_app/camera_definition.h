@@ -8,8 +8,12 @@
 #include <stdio.h>
 
 /* XML document revision; MAVLink cache version is derived from the XML CRC. */
-#define CA_CAMERA_DEFINITION_VERSION 6
+#define CA_CAMERA_DEFINITION_VERSION 7
 #define CA_CAMERA_DEFINITION_PATH "/camera.xml"
+
+/* The "radar" survey pattern is offered with the mode menu. Backends that cannot
+ * command a rate (the ZT30 RAM build) have no mode menu. */
+#define CA_HAVE_RADAR APCAM_HAVE_PHOTO
 
 enum ca_camera_operation {
     CA_CAMERA_MODE, CA_CAMERA_CONFIG, CA_CAMERA_ZOOM, CA_CAMERA_OPTICAL_ZOOM, CA_CAMERA_AUTOFOCUS,
