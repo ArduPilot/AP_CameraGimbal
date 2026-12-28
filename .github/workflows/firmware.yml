@@ -118,6 +118,8 @@ jobs:
           web/tests/test_string_buffer
       - name: Test the C13 sensor web service
         run: make -C web c13-sensors-test
+      - name: Test the C13 thermal palette over MAVLink and in the log
+        run: make -C camera_app c13-palette-test
       - name: Test configuration migration, IP addresses, routes and rollback
         run: |
           make -C camera_app timezone-test tests/test_config host
