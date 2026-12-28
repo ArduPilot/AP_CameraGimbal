@@ -1,4 +1,4 @@
-// The C13's saved palette applies live.
+// The C13's saved palette applies live, and its unread palette still answers.
 // Unrelated server functions are discarded by --gc-sections.
 #include "apcam/target.h"
 #ifndef APCAM_LIDAR_MIN_CM
@@ -63,6 +63,16 @@ int main()
     static_assert(APCAM_TARGET == APCAM_TARGET_C13 && !APCAM_HAVE_THERMAL, "build this for the C13");
     const int saved = ca_config_param_find("THERMAL_PALETTE");
     assert(saved >= 0 && live_config_parameter(size_t(saved)));
+
+    static ca_mavlink_server server{};
+    server.settings.thermal_palette = CA_PALETTE_IRONBOW;
+    ca_camera_parameter p;
+    const int index = ca_camera_param_find("CAM_PALETTE");
+    assert(index >= 0 && ca_camera_param_info(size_t(index), &p));
+    double value = -1;
+    assert(camera_parameter_get(&server, &p, &value) && value == CA_PALETTE_IRONBOW);
+    module_palette = CA_PALETTE_BLACK_HOT;
+    assert(camera_parameter_get(&server, &p, &value) && value == CA_PALETTE_BLACK_HOT);
     test_web_save();
-    puts("PASS C13 palette applies live");
+    puts("PASS C13 palette applies live and always answers");
 }

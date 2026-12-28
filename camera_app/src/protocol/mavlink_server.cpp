@@ -3071,8 +3071,9 @@ static bool camera_parameter_get(struct ca_mavlink_server *server,
     case CA_CAMERA_LENS: *value = (float)ca_media_lens(server->media); return true;
     case CA_CAMERA_SOURCE: *value = ca_media_thermal_main(server->media) ? 1 : 0; return true;
     case CA_CAMERA_PALETTE:
-        if (ca_media_get_thermal_palette(server->media, &thermal) < 0) return false;
-        *value = thermal;
+        /* Unread, it still occupies an advertised index: reply with the saved choice. */
+        *value = ca_media_get_thermal_palette(server->media, &thermal) < 0 ?
+            unsigned(server->settings.thermal_palette) : thermal;
         return true;
     case CA_CAMERA_GAIN:
         if (ca_media_get_thermal_gain(server->media, &thermal) < 0) return false;
