@@ -343,6 +343,7 @@ private:
     {
         {
             std::lock_guard<std::mutex> guard(streams[0].mutex);
+            recording_active = false; // a capture reopen must not restart the recorder
             if (streams[0].pipeline) streams[0].pipeline->stop_recording();
         }
         std::lock_guard<std::mutex> lock(record_mutex);
