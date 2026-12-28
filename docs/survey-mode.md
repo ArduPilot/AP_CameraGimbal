@@ -68,6 +68,8 @@ Choose **Survey pattern** before saving:
   distance, rounded to common ground rows (with `SURV_AIM=rows`). The forward
   distance is unused. With `SURV_AIM=rows`, successive sweeps revisit each ground
   row at all three pitch angles, as fore-only does ahead of the aircraft.
+- **Radar** (`8`, `radar`): sweeps the gimbal between its yaw limits with pitch level,
+  without a ground grid. See [Radar survey pattern](radar-mode.md).
 
 **Side distance** (`SURV_SIDE`, INI `side_pct`) sets how far out the left and
 right views look, as a percentage of AGL, for every pattern with side views. The
@@ -153,7 +155,7 @@ parameters. The corresponding INI section is `[survey]`.
 
 | MAVLink parameter | INI key | Default | Meaning |
 | --- | --- | --- | --- |
-| SURV_PATTERN | pattern | both | 0 both, 1 left/right, 2 fore/aft, 3 fore-only, 4 fore-wide, 5 port, 6 starboard, 7 aft-only |
+| SURV_PATTERN | pattern | both | 0 both, 1 left/right, 2 fore/aft, 3 fore-only, 4 fore-wide, 5 port, 6 starboard, 7 aft-only, 8 radar |
 | SURV_AIM | aim | rows | 0 fixed ground rows, 1 ahead of the aircraft; INI uses names |
 | SURV_LENS | lens | thermal | Grid camera (0 thermal, 1 wide). INI uses names |
 | SURV_PHOTO | photo | same | Still camera (0 same as SURV_LENS, 1 wide). INI uses names |
