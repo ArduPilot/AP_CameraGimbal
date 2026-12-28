@@ -532,26 +532,26 @@ c11-package: c11-toolchain-check _generated $(C11_APPFS) build/c11/c11-unpack $(
 	$(MAKE) -C camera_app CAMERA_BACKEND=c11 CROSS_COMPILE="$(C11_CROSS_COMPILE)" C11_LIBDIR="$(C11_LIBDIR)" all
 	$(C11_CROSS_COMPILE)strip -o build/c11/camera-app camera_app/build/c11/camera-app
 	@! $(C11_CROSS_COMPILE)readelf -d build/c11/camera-app | grep -E 'NEEDED.*(libpthread|libdl)\.so' \
-		|| { echo 'camera-app needs libpthread/libdl: C11_CROSS_COMPILE is not the glibc 2.35 toolchain' >&2; exit 1; }
+		|| { echo 'camera-app needs libpthread/libdl: C11_CROSS_COMPILE is not the glibc 2.35 toolchain; correct it, then run make clean' >&2; exit 1; }
 	$(MAKE) -C web CAMERA_BACKEND=c11 C11_CROSS_COMPILE=$(C11_CROSS_COMPILE) c11-web
 	python3 tools/build_c11_package.py '$(C11_VERSION)' --camera-app build/c11/camera-app --appfs '$(C11_APPFS)' --output '$(C11_PACKAGE_OUT)'
 
-build/c11/vendor/appfs.jffs2.nor.bin.raw:
+build/c11/vendor/appfs.jffs2.nor.bin.raw: | c11-toolchain-check
 	python3 tools/fetch_c11_vendor.py build/c11/vendor
 	@test -s $@
 
 # Empty functions with the names the camera app imports from each vendor library. They only satisfy the linker.
-$(C11_LIBDIR)/libhdal.so: tools/c11_vendor_symbols.txt
+$(C11_LIBDIR)/libhdal.so: tools/c11_vendor_symbols.txt | c11-toolchain-check
 	mkdir -p $(@D)
 	grep '^hd_' $< | sed 's/.*/int & (void) { return 0; }/' > $(@:.so=.c)
 	$(C11_CROSS_COMPILE)gcc -shared -fPIC -Wl,-soname,$(@F) -o $@ $(@:.so=.c)
 
-$(C11_LIBDIR)/libvendor_isp.so: tools/c11_vendor_symbols.txt
+$(C11_LIBDIR)/libvendor_isp.so: tools/c11_vendor_symbols.txt | c11-toolchain-check
 	mkdir -p $(@D)
 	grep '^vendor_' $< | sed 's/.*/int & (void) { return 0; }/' > $(@:.so=.c)
 	$(C11_CROSS_COMPILE)gcc -shared -fPIC -Wl,-soname,$(@F) -o $@ $(@:.so=.c)
 
-build/c11/c11-unpack: tools/c11_unpack.cpp include/apcam/c11_bundle.h
+build/c11/c11-unpack: tools/c11_unpack.cpp include/apcam/c11_bundle.h | c11-toolchain-check
 	mkdir -p $(@D)
 	$(C11_CROSS_COMPILE)g++ -std=c++11 -Os -Wall -Wextra -Werror -static-libstdc++ -static-libgcc -ffunction-sections -fdata-sections -Wl,--gc-sections -s $< -o $@
 
