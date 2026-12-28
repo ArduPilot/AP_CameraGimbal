@@ -682,7 +682,9 @@ static const struct option survey_patterns[] = {
     {"both", S_SURV_BOTH}, {"left_right", S_SURV_LEFT_RIGHT}, {"fore_aft", S_SURV_FORE_AFT},
     {"fore_only", S_SURV_FORE_ONLY}, {"fore_wide", S_SURV_FORE_WIDE},
     {"port", S_SURV_PORT}, {"starboard", S_SURV_STARBOARD}, {"aft_only", S_SURV_AFT_ONLY},
+#if APCAM_HAVE_PHOTO // radar needs a Survey mode
     {"radar", S_SURV_RADAR},
+#endif // APCAM_HAVE_PHOTO
 };
 
 static const struct option survey_aims[] = {
@@ -944,9 +946,11 @@ static const struct parameter replacement_parameters[] = {
     {"survey_terrain_tol", "survey", "terrain_tol", S_SURV_TERRAIN_TOL, S_SURV_TERRAIN_TOL_HELP, PARAM_INTEGER, 1, 100, 1, NULL, 0},
     {"survey_min_speed", "survey", "min_speed", S_SURV_MIN_SPEED, S_SURV_MIN_SPEED_HELP, PARAM_INTEGER, 1, 30, 1, NULL, 0},
     {"survey_turn_deg", "survey", "turn_deg", S_SURV_TURN_DEG, S_SURV_TURN_DEG_HELP, PARAM_INTEGER, 5, 45, 1, NULL, 0},
+#if APCAM_HAVE_PHOTO // no Survey mode to sweep in or start without it
     {"survey_radar_rate", "survey", "radar_rate", S_RADAR_RATE, S_RADAR_RATE_HELP, PARAM_INTEGER, 0, 200, 1, NULL, 0},
     {"survey_autostart", "survey", "autostart", S_SURV_AUTOSTART, S_SURV_AUTOSTART_HELP,
      PARAM_ENUM, 0, 0, 0, replacement_boolean_options, 2},
+#endif // APCAM_HAVE_PHOTO
 #if APCAM_HAVE_RAW_THERMAL
     {"detect_enable", "detect", "enable", S_DET_ENABLE, S_DET_ENABLE_HELP, PARAM_ENUM, 0, 0, 0, replacement_boolean_options, 2},
     {"detect_gap", "detect", "gap", S_DET_GAP, S_DET_GAP_HELP, PARAM_INTEGER, 4, 200, 1, NULL, 0},
@@ -1107,7 +1111,10 @@ static const char *replacement_defaults[] = {
 #if APCAM_HAVE_OPTICAL_FLOW
     "false", "10", "true",
 #endif
-    "both", "rows", APCAM_HAVE_THERMAL ? "thermal" : "wide", "same", "50", "50", "50", "0", "1", "100", "1200", "200", "100", "100", "3000", "500", "25", "5", "15", "0", "false",
+    "both", "rows", APCAM_HAVE_THERMAL ? "thermal" : "wide", "same", "50", "50", "50", "0", "1", "100", "1200", "200", "100", "100", "3000", "500", "25", "5", "15",
+#if APCAM_HAVE_PHOTO
+    "0", "false",
+#endif // APCAM_HAVE_PHOTO
 #if APCAM_HAVE_RAW_THERMAL
     "false", "32", "capped", "5", "0", "3000", "20", "false",
 #endif
