@@ -11,6 +11,7 @@ tests/test_mp4_rollover
 tests/test_protocol
 tests/test_mavlink
 tests/test_c13_lidar
+tests/test_c13_lidar_backend
 tests/test_mavlink_time
 tests/test_telemetry_time
 tests/test_gimbal_rate

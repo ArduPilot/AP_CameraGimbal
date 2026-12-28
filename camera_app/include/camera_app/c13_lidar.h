@@ -5,7 +5,8 @@
 #include <stdint.h>
 
 /* The C13 laser rangefinder, on its own UART (115200 8N1). Both directions use
- * 8-byte frames: 55 AA, command, four data bytes, then the sum of bytes 2-6. */
+ * 8-byte frames: 55 AA, command, four data bytes and a checksum, which in a
+ * request is the sum of bytes 2-6. */
 #define CA_C13_LIDAR_FRAME 8U
 #define CA_C13_LIDAR_MEASURE 0x88U
 #define CA_C13_LIDAR_MAX_DM 10000U /* the laser reaches 1000 m; more is a damaged reply */

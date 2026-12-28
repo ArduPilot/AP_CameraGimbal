@@ -85,7 +85,8 @@ struct ca_backend {
     int lidar_fd{-1};
     bool lidar_on{};
     bool lidar_powered{true}; // the pin is unknown at startup, so it is driven low first
-    uint64_t lidar_started{}, lidar_retry{}, lidar_polled{};
+    uint64_t lidar_started{}, lidar_polled{};
+    uint64_t lidar_retry{}, lidar_reopen{}; // power and UART, apart so a dead UART never delays off
     ca_c13_lidar_parser lidar_parser{};
     ca_lidar_range lidar{};
     bool have_lidar{};
@@ -270,10 +271,10 @@ static void read_lidar(ca_backend *b, uint64_t now)
     b->lidar_polled = now;
     uint8_t bytes[32];
     const ssize_t n = read(b->lidar_fd, bytes, sizeof(bytes));
-    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
         close(b->lidar_fd);
         b->lidar_fd = -1;
-        b->lidar_retry = now + lidar_retry_ms;
+        b->lidar_reopen = now + lidar_retry_ms;
         return;
     }
     for (ssize_t i = 0; i < n; ++i) {
@@ -285,14 +286,14 @@ static void read_lidar(ca_backend *b, uint64_t now)
     }
 }
 
-// Reopen the laser UART after a read error, once a second.
+// Reopen a lost laser UART, once a second.
 static void service_lidar(ca_backend *b, uint64_t now)
 {
     if (!b->lidar_on) return;
     if (b->lidar_fd < 0) {
-        if (now < b->lidar_retry) return;
+        if (now < b->lidar_reopen) return;
         b->lidar_fd = open_link(b->config.lidar_device, B115200);
-        if (b->lidar_fd < 0) { b->lidar_retry = now + lidar_retry_ms; return; }
+        if (b->lidar_fd < 0) { b->lidar_reopen = now + lidar_retry_ms; return; }
         b->lidar_parser = {};
         b->lidar_polled = 0;
     }
@@ -344,7 +345,9 @@ int ca_backend_request_lidar(ca_backend *b)
     if (!b || !b->lidar_on || b->lidar_fd < 0 || now_ms() - b->lidar_started < lidar_start_ms) return 0;
     uint8_t frame[CA_C13_LIDAR_FRAME];
     ca_c13_lidar_request(frame);
-    b->lidar_parser = {}; // a reply cut short must not join the next one
+    // A reply cut short must not join the next one, read or not.
+    tcflush(b->lidar_fd, TCIFLUSH);
+    b->lidar_parser = {};
     return write(b->lidar_fd, frame, sizeof(frame)) == sizeof(frame) ? 0 : -1;
 }
 bool ca_backend_lidar(const ca_backend *b, ca_lidar_range *range)
