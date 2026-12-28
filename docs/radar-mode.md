@@ -1,7 +1,7 @@
 # Radar survey pattern
 
 The **radar** survey pattern sweeps the camera in yaw from one limit of its travel to the other and
-back, continuously, with the pitch held level with the airframe. It is available
+back, continuously, with the pitch held level with the horizon. It is available
 on every camera with a Mode menu: MT11, A8, ZR10, C11, C13, the RPi/CADDX camera and the native ZT30.
 The Z1 Mini has no Mode menu, and the ZT30 RAM build cannot command gimbal rates. Radar is a value
 of the `SURV_PATTERN` setting, so it is started like [Survey mode](survey-mode.md) and shares its
@@ -17,6 +17,9 @@ claims primary control of the gimbal through the flight controller and waits, wi
 the status *waiting for gimbal ownership*, until it is granted. The sweep starts to
 the left (towards the yaw minimum), then alternates right, left, right.
 
+On the MT11 and A8 the claim is not sent over the stock gimbal controller UART. If that is the only link to the
+flight controller, radar keeps waiting; connect the flight controller to the camera over Ethernet as well.
+
 ## Starting on arming
 
 `SURV_AUTOSTART` (`[survey] autostart = true`, *Start survey when armed* on the Survey tab) starts
@@ -30,7 +33,8 @@ Radar stops, and the gimbal stops moving, when:
 
 - Photo or Video is selected, or *Stop survey* is pressed,
 - another controller takes the gimbal (*survey paused: gimbal takeover*),
-- manual control (web, SIYI or UniGCS), image tracking, or an ROI command takes over,
+- manual control (web, SIYI or UniGCS) or an ROI command is used while radar still waits for the gimbal. Once
+  radar has the gimbal these are ignored, as is image tracking: stop the survey first,
 - the ownership grant times out, or `[survey]` settings are saved (including changing the pattern),
 - the camera app closes.
 
@@ -50,8 +54,8 @@ near the end of travel, such as the C13, slow the sweep over the last few degree
 Gimbals with continuous yaw (MT11, ZT30) sweep through the front and turn back before the rear seam.
 The commanded rate is never below 6°/s (or the gimbal maximum if lower), because gimbals ignore rates inside their dead zone.
 
-Pitch is commanded to 0° relative to the airframe, not to the horizon: it does not
-compensate for aircraft pitch or roll.
+Pitch is commanded to 0°, level with the horizon: the gimbal's pitch feedback is already stabilized,
+so the sweep stays level when the aircraft pitches.
 
 The status file used by Survey reports `"mode":2` with `"pattern":8` and a `state` of *radar sweeping left* or
 *radar sweeping right*. `sitl/test_radar.py` exercises the pattern against the MT11 simulator.
