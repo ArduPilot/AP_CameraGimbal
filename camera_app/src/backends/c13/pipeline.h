@@ -26,6 +26,8 @@ public:
     // fps caps the recording frame rate; 30 records every captured frame.
     bool start_recording(unsigned kbps, unsigned fps, bool hevc, C13RecordSink sink);
     void stop_recording();
+    // RGB only: crops the live stream to the zoom step (0 is the full frame). Recordings stay full size.
+    bool set_zoom(unsigned step);
     // True once the recorder gave up (encoder failure or low memory); stop_recording() resets it.
     bool recording_lost() const;
 private:

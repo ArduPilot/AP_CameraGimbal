@@ -6,6 +6,9 @@
 #if APCAM_TARGET == APCAM_TARGET_C11
 #include "apcam/c11_zoom.h"
 #endif
+#if APCAM_TARGET == APCAM_TARGET_C13
+#include "apcam/c13_zoom.h"
+#endif
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -125,7 +128,15 @@ int main(void)
     assert(ca_video_vfov(71.532165f, 1920, 0) == 0);
 #elif APCAM_TARGET == APCAM_TARGET_C13
     near(ca_lens1_hfov(1), 77.4f);
-    assert(!camera.has_zoom() && camera.num_streams() == 2);
+    assert(camera.has_zoom() && !camera.lens(0)->has_optical_zoom() && camera.num_streams() == 2);
+    near(camera.lens(0)->digital_zoom_max(), 6.15f);
+    // The stock crop table: 1x, preset 4 (1280 x 720) and the last step.
+    assert(C13Zoom::from_ratio(1).step == 0 && C13Zoom::from_ratio(1).width() == 2880);
+    assert(C13Zoom::from_ratio(APCAM_ZOOM_MAX).step == C13Zoom::max_step);
+    assert(C13Zoom{67}.width() == 468 && C13Zoom{67}.height() == 280 && C13Zoom{67}.x() == 1206 && C13Zoom{67}.y() == 670);
+    assert(C13Zoom{45}.width() == 1260 && C13Zoom{45}.height() == 720);
+    near(C13Zoom{67}.ratio(), 2880.0f / 468);
+    assert(C13Zoom::from_ratio(100).step == C13Zoom::max_step);
 #else
     near(ca_lens1_hfov(1), 88);
     assert(ca_lens1_hfov(2) > 51 && ca_lens1_hfov(2) < 52);

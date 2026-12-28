@@ -1,5 +1,6 @@
 #include "pipeline.h"
 #include "frame_pacer.h"
+#include "apcam/c13_zoom.h"
 #include "camera_app/binlog.h"
 #include "camera_app/log.h"
 #include <atomic>
@@ -318,6 +319,15 @@ public:
     }
 
     bool recording_lost() const { return rec_lost; }
+    bool set_zoom(unsigned step)
+    {
+        const C13Zoom zoom{step};
+        VPSS_CROP_INFO_S crop{};
+        crop.bEnable = step ? RK_TRUE : RK_FALSE;
+        crop.enCropCoordinate = VPSS_CROP_ABS_COOR;
+        crop.stCropRect = {int(zoom.x()), int(zoom.y()), zoom.width(), zoom.height()};
+        return sdk("VPSS_SetChnCrop", RK_MPI_VPSS_SetChnCrop(0, 0, &crop));
+    }
     unsigned width() const { return sw; }
     unsigned height() const { return sh; }
 
@@ -768,6 +778,8 @@ bool C13Pipeline::start_recording(unsigned kbps, unsigned fps, bool hevc, C13Rec
 
 void C13Pipeline::stop_recording() { if (s->rgb) s->rgb->stop_recording(); }
 bool C13Pipeline::recording_lost() const { return s->rgb && s->rgb->recording_lost(); }
+
+bool C13Pipeline::set_zoom(unsigned step) { return s->rgb && s->rgb->set_zoom(step); }
 
 bool C13Pipeline::photo(std::vector<uint8_t> &jpeg)
 {
