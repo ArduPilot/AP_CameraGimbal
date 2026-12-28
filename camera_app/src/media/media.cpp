@@ -136,13 +136,13 @@ void APC_Media::_monitor_controls()
         uint8_t gain,palette;
         const bool have_gain=_backend->get_thermal_gain(&gain)==0;
         const bool have_palette=_backend->get_thermal_palette(&palette)==0;
-        bool valid=have_gain && have_palette;
-        if (confirming && !_confirm_controls(have_gain ? gain : -1,have_palette ? palette : -1))
-            valid=false;
+        const bool valid=!confirming ||
+            _confirm_controls(have_gain ? gain : -1,have_palette ? palette : -1);
         _controls_lock.lock();
         if (valid && generation==_controls_generation) {
-            _cached_gain=gain; _cached_palette=palette;
-            _cached_thermal=true;
+            // A camera can have one control without the other.
+            if (have_gain) { _cached_gain=gain; _have_cached_gain=true; }
+            if (have_palette) { _cached_palette=palette; _have_cached_palette=true; }
         }
         if (!_controls_stop) {
             struct timespec until;
@@ -259,7 +259,7 @@ void APC_Media::_start_controls_monitor()
     (void)_flow.open(_backend.get());
 #endif
     _controls_stop=false;
-    _cached_thermal=false;
+    _have_cached_gain=_have_cached_palette=false;
     int error = pthread_create(&_exposure_thread, nullptr, [](void *opaque) -> void * {
         static_cast<APC_Media *>(opaque)->_monitor_exposure();
         return nullptr;
@@ -719,9 +719,9 @@ int APC_Media::capture_photo(enum ca_photo_scope scope)
 bool APC_Media::cached_thermal_controls(uint8_t *gain, uint8_t *palette)
 {
     APC_LockGuard guard(_controls_lock);
-    bool valid=_cached_thermal;
-    *gain=_cached_gain; *palette=_cached_palette;
-    return valid;
+    if (gain) *gain=_cached_gain;
+    if (palette) *palette=_cached_palette;
+    return (!gain || _have_cached_gain) && (!palette || _have_cached_palette);
 }
 int APC_Media::get_thermal_gain(uint8_t *gain)
 { REQUIRE_IMPL; int result=_backend->get_thermal_gain(gain);

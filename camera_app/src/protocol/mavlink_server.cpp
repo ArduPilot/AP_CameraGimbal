@@ -3122,9 +3122,11 @@ static void update_binlog(struct ca_mavlink_server *server, bool allow_stop)
             double value;
             if (!ca_camera_param_info(i,&p) || p.operation==CA_CAMERA_CONFIG) continue;
             if (p.operation==CA_CAMERA_GAIN || p.operation==CA_CAMERA_PALETTE) {
-                uint8_t gain,palette;
-                if (!ca_media_cached_thermal_controls(server->media,&gain,&palette)) continue;
-                value=p.operation==CA_CAMERA_GAIN ? gain : palette;
+                uint8_t control;
+                const bool is_gain=p.operation==CA_CAMERA_GAIN;
+                if (!ca_media_cached_thermal_controls(server->media,is_gain ? &control : nullptr,
+                                                      is_gain ? nullptr : &control)) continue;
+                value=control;
             } else if (!camera_parameter_get(server,&p,&value)) continue;
             if (!server->log_snapshot_valid ||
                 (value != server->logged_camera[i] &&
