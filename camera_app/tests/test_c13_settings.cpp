@@ -62,6 +62,12 @@ int main(void)
     load(&loaded, "[stream.main]\nalias = \"\"\n", 0);
     assert(loaded.main_alias[0] == '\0');
     load(&loaded, "[support_proxy]\nhost = bad=host\n", -1);
+    // a saved 1080p main stream loads as 720p, and cannot be selected again
+    load(&loaded, "[stream.main]\nresolution = 1920x1080\n", 0);
+    assert(loaded.main_resolution == CA_VIDEO_720P);
+    load(&loaded, "[stream.main]\nresolution = 3840x2160\n", -1);
+    int resolution = ca_config_param_find("VIDEO_MAIN_RES");
+    assert(resolution >= 0 && ca_config_param_assign(&c, (size_t)resolution, CA_VIDEO_1080P) < 0);
     printf("C13 settings tests passed\n");
     return 0;
 }
