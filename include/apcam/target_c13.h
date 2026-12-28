@@ -116,9 +116,11 @@
 #define WEB_HAVE_FIRMWARE_UPLOAD 1
 #define FIRMWARE_SUFFIX ".c13"
 #define FIRMWARE_PREFIX "C13-"
+#ifndef APP_DIR // a test sets both folders
 #define APP_DIR "/run/apcam"
-#define APP_LIB_DIR "/usr/lib:/oem/usr/lib:/oem/lib"
 #define APP_SELECTION_DIR "/oem/apcam-settings"
+#endif // APP_DIR
+#define APP_LIB_DIR "/usr/lib:/oem/usr/lib:/oem/lib"
 #define RUNTIME_DIR "/tmp"
 #define SESSION_PATH "/tmp/apcam-web-sessions"
 #define USER_LOCK_PATH "/tmp/apcam-web-users.lock"

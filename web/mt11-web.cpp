@@ -5165,6 +5165,12 @@ static void append_parameter_field(APC_StringBuffer *page, const char *config,
     bool present = ini_get_value(config, parameter->section, parameter->key,
                                  value, sizeof(value));
 
+#if APCAM_TARGET == APCAM_TARGET_C13
+    // As the camera app does: older configs could select 1080p, now the live stream is 720p only.
+    if (!strcmp(parameter->form_name, "main_resolution") && !strcmp(value, "1920x1080"))
+        snprintf(value, sizeof(value), "1280x720");
+#endif // APCAM_TARGET_C13
+
     if (!present && !strcmp(parameter->section, "network")) {
         char enabled[16] = "";
         ini_get_value(config, "support_proxy", "enabled", enabled, sizeof(enabled));

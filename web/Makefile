@@ -212,6 +212,7 @@ test: zt30-parameters-test tests/test_zt30_process $(HOST_TEST) $(A8_HOST_CHECK)
 	./tests/test_string_buffer
 	./tests/test_webroot
 	python3 tests/test_integration.py ./$(HOST_TEST) '$(TEST_ROOT)'
+	python3 tests/test_c13_parameters.py '$(RPI_MAVLINK)'
 	python3 tests/test_a8_upgrade.py
 	python3 tests/test_rpi_parameters.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	python3 tests/test_google_sign_in.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
