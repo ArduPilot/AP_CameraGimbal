@@ -248,9 +248,14 @@ public:
         if (rec_active && record_due(pts)) offer_record(idx, pts);
         if (stream_pacer.take(pts)) {
             have = encode_stream(idx, pts, frame, key);
-            if (have) ++stream_encoded;
+            if (have) { ++stream_encoded; stream_failures = 0; }
+            else ++stream_failures;
         }
         release(idx);
+        if (stream_failures >= max_stream_failures) {
+            ca_log("C13 live stream failed %u times in a row; reopening capture", stream_failures);
+            return false;
+        }
         return monitor();
     }
 
@@ -318,6 +323,7 @@ public:
 
 private:
     static constexpr unsigned buffers = 4;
+    static constexpr unsigned max_stream_failures = 5;
 
     void close()
     {
@@ -568,7 +574,7 @@ private:
     bool streaming{}, grp_created{}, chn_enabled{}, grp_started{};
     Encoder stream_enc;
     int scaler_out{};
-    unsigned captured{}, stream_encoded{};
+    unsigned captured{}, stream_encoded{}, stream_failures{};
     unsigned rec_fps{30};
     FramePacer rec_pacer;
     uint64_t scale_us{}, live_encode_us{};
