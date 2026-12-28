@@ -10,7 +10,8 @@
 
 // The camera, gimbal and log are not under test.
 void ca_log(const char *, ...) {}
-void ca_binlog_message(const char *) {}
+static char last_message[64];
+void ca_binlog_message(const char *text) { snprintf(last_message, sizeof last_message, "%s", text); }
 void ca_binlog_parameter(const char *, double, bool) {}
 bool ca_backend_has_gimbal(const ca_backend *) { return false; }
 int ca_backend_set_gimbal_rates(ca_backend *, float, float) { return 0; }
@@ -34,8 +35,25 @@ int ca_media_get_thermal_palette(ca_media *, uint8_t *value)
     return 0;
 }
 
-static int set_palette = -1;
-int ca_media_set_thermal_palette(ca_media *, uint8_t value) { set_palette = value; return 0; }
+static int cached_palette = -1;
+bool ca_media_cached_thermal_controls(ca_media *, uint8_t *, uint8_t *palette)
+{
+    if (cached_palette < 0) return false;
+    *palette = uint8_t(cached_palette);
+    return true;
+}
+
+static int sent_palette = -1;
+int ca_media_set_thermal_palette(ca_media *, uint8_t value) { sent_palette = value; return 0; }
+
+static int refused_palette = -1;
+bool ca_media_thermal_palette_failed(ca_media *, uint8_t *value)
+{
+    if (refused_palette < 0) return false;
+    *value = uint8_t(refused_palette);
+    refused_palette = -1;
+    return true;
+}
 
 // Save the palette as the web page does, and have the running app pick it up.
 static void test_web_save()
@@ -52,9 +70,35 @@ static void test_web_save()
     const size_t index = size_t(ca_config_param_find("THERMAL_PALETTE"));
     assert(ca_config_param_save(&desired, path, index, CA_PALETTE_RAINBOW) == 0);
     reload_config(&server, 1000);
-    assert(set_palette == CA_PALETTE_RAINBOW && server.settings.thermal_palette == CA_PALETTE_RAINBOW);
+    assert(sent_palette == CA_PALETTE_RAINBOW && server.settings.thermal_palette == CA_PALETTE_RAINBOW);
     assert(strstr(server.config_last_status, " applied"));
     unlink(server.config_status_path);
+    unlink(path);
+}
+
+// A change the module refused is announced, and sending the same value tries it again.
+static void test_failed_change()
+{
+    char path[] = "/tmp/c13-palette-XXXXXX";
+    const int fd = mkstemp(path);
+    assert(fd >= 0 && close(fd) == 0);
+    static ca_mavlink_server server{};
+    ca_config_defaults(&server.settings);
+    server.parameters = server.settings;
+    server.config_path = path;
+    const size_t index = size_t(ca_config_param_find("THERMAL_PALETTE"));
+    assert(apply_camera_config(&server, index, CA_PALETTE_IRONBOW) == 0 && sent_palette == CA_PALETTE_IRONBOW);
+    report_palette_failure(&server);
+    assert(!strstr(last_message, "not set"));
+    // Without a failure, the saved value does not undo a live choice.
+    sent_palette = -1;
+    assert(apply_camera_config(&server, index, CA_PALETTE_IRONBOW) == 0 && sent_palette == -1);
+    refused_palette = CA_PALETTE_IRONBOW;
+    report_palette_failure(&server);
+    assert(!strcmp(last_message, "Thermal palette not set: ironbow"));
+    assert(apply_camera_config(&server, index, CA_PALETTE_IRONBOW) == 0 && sent_palette == CA_PALETTE_IRONBOW);
+    sent_palette = -1;
+    assert(apply_camera_config(&server, index, CA_PALETTE_IRONBOW) == 0 && sent_palette == -1);
     unlink(path);
 }
 
@@ -71,8 +115,12 @@ int main()
     assert(index >= 0 && ca_camera_param_info(size_t(index), &p));
     double value = -1;
     assert(camera_parameter_get(&server, &p, &value) && value == CA_PALETTE_IRONBOW);
+    // While a change is under way the last known value answers.
+    cached_palette = CA_PALETTE_RAINBOW;
+    assert(camera_parameter_get(&server, &p, &value) && value == CA_PALETTE_RAINBOW);
     module_palette = CA_PALETTE_BLACK_HOT;
     assert(camera_parameter_get(&server, &p, &value) && value == CA_PALETTE_BLACK_HOT);
     test_web_save();
-    puts("PASS C13 palette applies live and always answers");
+    test_failed_change();
+    puts("PASS C13 palette applies live, always answers and reports a failed change");
 }

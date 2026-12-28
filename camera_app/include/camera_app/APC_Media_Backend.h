@@ -58,6 +58,8 @@ public:
     virtual int set_thermal_gain(uint8_t gain) = 0;
     virtual int get_thermal_palette(uint8_t *palette) = 0;
     virtual int set_thermal_palette(uint8_t palette) = 0;
+    // For a backend which sets the palette later: true once for each choice it gave up on.
+    virtual bool thermal_palette_failed(uint8_t *) { return false; }
     virtual int set_inverted(bool inverted) = 0;
     virtual int exposure(unsigned lens, struct ca_exposure *sample) = 0;
     virtual int apply_overlay(const struct ca_config *settings) = 0;

@@ -97,6 +97,8 @@ int ca_media_get_thermal_gain(struct ca_media *media, uint8_t *gain);
 int ca_media_set_thermal_gain(struct ca_media *media, uint8_t gain);
 int ca_media_get_thermal_palette(struct ca_media *media, uint8_t *palette);
 int ca_media_set_thermal_palette(struct ca_media *media, uint8_t palette);
+/* True once for each accepted palette the module then did not take. */
+bool ca_media_thermal_palette_failed(struct ca_media *media, uint8_t *palette);
 int ca_media_set_inverted(struct ca_media *media, bool inverted);
 void ca_media_close(struct ca_media *media);
 

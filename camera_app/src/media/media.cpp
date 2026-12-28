@@ -937,6 +937,10 @@ int ca_media_get_thermal_palette(struct ca_media *media, uint8_t *palette)
     if (!media) { errno = ENODEV; return -1; }
     return media->get_thermal_palette(palette);
 }
+bool ca_media_thermal_palette_failed(struct ca_media *media, uint8_t *palette)
+{
+    return media && media->thermal_palette_failed(palette);
+}
 int ca_media_set_thermal_palette(struct ca_media *media, uint8_t palette)
 {
     if (!media) { errno = ENODEV; return -1; }

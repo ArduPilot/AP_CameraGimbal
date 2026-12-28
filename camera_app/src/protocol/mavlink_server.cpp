@@ -225,6 +225,7 @@ struct ca_mavlink_server {
     bool gimbal_information_announced;
     bool target_location_active;
     bool tracking_rate_active;
+    bool palette_failed; // the module did not take the last palette
     float tracking_error[2];
     float tracking_integral[2];
     float tracking_rate[2];
@@ -2659,6 +2660,26 @@ static void parameter_status(struct ca_mavlink_server *server, const char *text)
     broadcast_message(server, &message);
 }
 
+#if APCAM_TARGET == APCAM_TARGET_C13
+/* The C13 sets its palette after the command is acknowledged. */
+static void report_palette_failure(struct ca_mavlink_server *server)
+{
+    uint8_t palette;
+    if (!ca_media_thermal_palette_failed(server->media, &palette)) return;
+    server->palette_failed = true;
+    char text[50];
+    snprintf(text, sizeof(text), "Thermal palette not set: %s",
+             ca_thermal_palette_name((enum ca_thermal_palette)palette));
+    send_status_text(server, MAV_SEVERITY_WARNING, text);
+}
+#endif // APCAM_TARGET == APCAM_TARGET_C13
+
+static int set_palette(struct ca_mavlink_server *server, uint8_t palette)
+{
+    server->palette_failed = false;
+    return ca_media_set_thermal_palette(server->media, palette);
+}
+
 static bool video_format_parameter(size_t index)
 {
     const char *name = ca_config_param_name(index);
@@ -2726,8 +2747,8 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
 #endif
     }
     // gain is handled as the palette is: set when the saved value changes
-    const bool set_palette = next->thermal_palette != previous.thermal_palette && APCAM_HAVE_THERMAL_PALETTE;
-    const bool palette_failed = set_palette && ca_media_set_thermal_palette(server->media, next->thermal_palette) < 0;
+    const bool new_palette = next->thermal_palette != previous.thermal_palette && APCAM_HAVE_THERMAL_PALETTE;
+    const bool palette_failed = new_palette && set_palette(server, next->thermal_palette) < 0;
     const bool set_gain = !palette_failed && next->thermal_gain != previous.thermal_gain && APCAM_HAVE_THERMAL_GAIN;
     if (palette_failed ||
         (set_gain && ca_media_set_thermal_gain(server->media, next->thermal_gain) < 0) ||
@@ -2736,8 +2757,7 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
         int saved_errno = errno;
         if (ca_media_recording(server->media) != was_recording)
             (void)ca_media_set_recording(server->media, was_recording);
-        if (set_palette)
-            (void)ca_media_set_thermal_palette(server->media, previous.thermal_palette);
+        if (new_palette) (void)set_palette(server, previous.thermal_palette);
         if (set_gain) (void)ca_media_set_thermal_gain(server->media, previous.thermal_gain);
         if (ca_media_configure(server->media, &previous) < 0)
             ca_log("configuration runtime rollback failed");
@@ -2777,7 +2797,11 @@ static int apply_camera_config(struct ca_mavlink_server *server, size_t index, d
     const int id = ca_config_calibration_id_index(index);
     const bool had_id = id >= 0 && ca_config_param_get(&server->parameters, id) != 0;
     if (ca_config_param_assign(&next, index, value) < 0) return -1;
-    if (apply_runtime_config(server, &next) < 0) {
+    // The saved palette is sent to the module again only if the last change failed.
+    const bool retry_palette = server->palette_failed && next.thermal_palette == previous.thermal_palette &&
+        strcmp(ca_config_param_name(index), "THERMAL_PALETTE") == 0;
+    if (apply_runtime_config(server, &next) < 0 ||
+        (retry_palette && set_palette(server, next.thermal_palette) < 0)) {
         if (errno == EBUSY && was_recording && video_format_parameter(index)) {
             /* Match web saves: leave the active recording intact and let
              * reload_config apply the saved format after recording stops. */
@@ -3071,9 +3095,11 @@ static bool camera_parameter_get(struct ca_mavlink_server *server,
     case CA_CAMERA_LENS: *value = (float)ca_media_lens(server->media); return true;
     case CA_CAMERA_SOURCE: *value = ca_media_thermal_main(server->media) ? 1 : 0; return true;
     case CA_CAMERA_PALETTE:
-        /* Unread, it still occupies an advertised index: reply with the saved choice. */
-        *value = ca_media_get_thermal_palette(server->media, &thermal) < 0 ?
-            unsigned(server->settings.thermal_palette) : thermal;
+        /* Unread or changing, it still occupies an advertised index: reply with the
+         * last palette read or asked for, or the saved choice. */
+        *value = ca_media_get_thermal_palette(server->media, &thermal) == 0 ||
+            ca_media_cached_thermal_controls(server->media, nullptr, &thermal) ?
+            thermal : unsigned(server->settings.thermal_palette);
         return true;
     case CA_CAMERA_GAIN:
         if (ca_media_get_thermal_gain(server->media, &thermal) < 0) return false;
@@ -3186,7 +3212,7 @@ static int camera_parameter_set(struct ca_mavlink_server *server,
         server->zoom_rate = 0;
         return ca_media_set_lens(server->media, (enum ca_media_lens)(int)value);
     case CA_CAMERA_SOURCE: return ca_media_set_thermal_main(server->media, value != 0);
-    case CA_CAMERA_PALETTE: return ca_media_set_thermal_palette(server->media, (uint8_t)value);
+    case CA_CAMERA_PALETTE: return set_palette(server, (uint8_t)value);
     case CA_CAMERA_GAIN: return ca_media_set_thermal_gain(server->media, (uint8_t)value);
     }
     return -1;
@@ -4112,6 +4138,9 @@ void ca_mavlink_server_periodic(struct ca_mavlink_server *server)
     uint64_t now = monotonic_ms();
     flush_mcu(server, now);
     reload_config(server, now);
+#if APCAM_TARGET == APCAM_TARGET_C13
+    report_palette_failure(server);
+#endif // APCAM_TARGET == APCAM_TARGET_C13
     const uint32_t tracking_interval=server->image_tracking_interval_ms?server->image_tracking_interval_ms:200;
     if(ca_media_tracking_available(server->media) && have_peer(server) &&
        tracking_interval!=UINT32_MAX && now-server->last_image_tracking_ms>=tracking_interval) {

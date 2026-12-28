@@ -59,6 +59,7 @@ public:
     int set_thermal_gain(uint8_t gain);
     int get_thermal_palette(uint8_t *palette);
     int set_thermal_palette(uint8_t palette);
+    bool thermal_palette_failed(uint8_t *palette) { return _backend && _backend->thermal_palette_failed(palette); }
     int set_inverted(bool inverted);
     APC_Tracking &tracking() { return _tracking; }
 #if APCAM_HAVE_OPTICAL_FLOW
