@@ -118,7 +118,7 @@ public:
         isp.reset(new RgbIsp);
         if (!isp->start(rotate_image.load())) {
             isp.reset();
-            ca_log("C13 continuing capture without RGB ISP tuning");
+            ca_log("C13 continuing capture without RGB ISP tuning or orientation");
         }
         if (isp && !isp->apply(config.settings)) ca_log("C13 RGB image settings failed");
         system_started = C13Pipeline::start_media();
@@ -185,7 +185,7 @@ public:
                 s.path = std::string(config.record_root) + filename;
                 if (ca_mp4_open(&s.writer, s.path.c_str(), i ? widths[i] : rgb_w, i ? heights[i] : rgb_h,
                                 i ? stream_fps(i) : record_fps(), codec(i))) {
-                    close_recorders();
+                    discard_recorders();
                     return -1;
                 }
                 // Capture intervals vary; time samples from pts.
@@ -198,15 +198,13 @@ public:
         {
             std::lock_guard<std::mutex> guard(streams[0].mutex);
             started = start_rgb_recorder();
+            // Set with the lock held, so that a capture reopen restarts the recorder.
+            recording_active = started;
         }
-        if (!started) {
-            int saved = errno;
-            finish_recording();
-            errno = saved;
-            return -1;
-        }
-        recording_active = true;
-        return 0;
+        if (started) return 0;
+        std::lock_guard<std::mutex> lock(record_mutex);
+        discard_recorders();
+        return -1;
     }
     // Lock-free: the control loop polls this while a worker may be in recording I/O.
     bool recording() const override { return recording_active; }
@@ -287,7 +285,7 @@ private:
         std::vector<uint8_t> frame;
         while (running) {
             uint64_t pts;
-            bool key, have = false;
+            bool key, open, have = false;
             {
                 std::lock_guard<std::mutex> guard(s.mutex);
                 if (!s.pipeline) {
@@ -303,9 +301,11 @@ private:
                     ca_log("C13 stream %u capture failed; reopening", i);
                     s.pipeline.reset();
                 }
-                s.healthy = bool(s.pipeline);
+                open = bool(s.pipeline);
+                s.healthy = open && s.pipeline->live();
             }
-            if (!s.healthy) {
+            if (!i) stop_failed_recording();
+            if (!open) {
                 {
                     std::lock_guard<std::mutex> lock(record_mutex);
                     // Capture will reopen. Keep both files open and resume this
@@ -314,10 +314,6 @@ private:
                 }
                 usleep(500000);
                 continue;
-            }
-            if (!i && recording_failed()) {
-                ca_log("C13 recording stopped after a failure");
-                set_recording(false);
             }
             if (!have) continue;
             // one pose and field of view for every copy of this frame
@@ -367,13 +363,13 @@ private:
         }
         return streams[0].pipeline->start_recording(config.settings.record_bitrate_kbps, record_fps(),
             codec(0) == CA_VIDEO_H265,
-            [this](const uint8_t *data, size_t size, uint64_t pts, bool key) { write_rgb_record(data, size, pts, key); });
+            [this](const uint8_t *data, size_t size, uint64_t pts, bool key, const ca_optics &optics) {
+                write_rgb_record(data, size, pts, key, optics);
+            });
     }
     // Runs on the pipeline's recorder thread.
-    void write_rgb_record(const uint8_t *data, size_t size, uint64_t pts, bool key)
+    void write_rgb_record(const uint8_t *data, size_t size, uint64_t pts, bool key, const ca_optics &optics)
     {
-        // The recording is always the full frame, whatever the live zoom.
-        const ca_optics optics = ca_optics_sample_unzoomed(CA_CAL_WIDE, ca_lens1_hfov(1));
         std::lock_guard<std::mutex> lock(record_mutex);
         auto &s = streams[0];
         if (key) s.wait_key = false;
@@ -401,6 +397,23 @@ private:
         if (record_error) return true;
         std::lock_guard<std::mutex> guard(streams[0].mutex);
         return streams[0].pipeline && streams[0].pipeline->recording_lost();
+    }
+    void stop_failed_recording()
+    {
+        if (!recording_failed()) return;
+        std::lock_guard<std::mutex> serial(recording_control);
+        if (!recording_failed()) return; // restarted meanwhile
+        ca_log("C13 recording stopped after a failure");
+        finish_recording();
+    }
+    // The caller holds record_mutex. For files that a failed start left empty; keeps errno.
+    void discard_recorders()
+    {
+        const int saved = errno;
+        const bool opened[2] = {streams[0].writer != nullptr, streams[1].writer != nullptr};
+        close_recorders();
+        for (unsigned i = 0; i < 2; ++i) if (opened[i]) unlink(streams[i].path.c_str());
+        errno = saved;
     }
     int close_recorders()
     {

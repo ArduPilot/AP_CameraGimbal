@@ -3,6 +3,7 @@
 #include "apcam/c13_zoom.h"
 #include "camera_app/binlog.h"
 #include "camera_app/log.h"
+#include "camera_app/video_fov.h"
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -15,9 +16,9 @@
 #include <linux/videodev2.h>
 #include <mutex>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <thread>
 #include <unistd.h>
 #include "rk_mpi_mb.h"
 #include "rk_mpi_sys.h"
@@ -37,6 +38,26 @@ bool ctl(int fd, unsigned long request, void *arg)
     do { rc = ioctl(fd, request, arg); } while (rc < 0 && errno == EINTR);
     return rc == 0;
 }
+
+// std::thread ends the app if it cannot start, because exceptions are disabled.
+class Worker {
+public:
+    bool start(std::function<void()> work)
+    {
+        body = std::move(work);
+        const int error = pthread_create(&id, nullptr, run, this);
+        if (error) errno = error;
+        started = !error;
+        return started;
+    }
+    bool joinable() const { return started; }
+    void join() { pthread_join(id, nullptr); started = false; }
+private:
+    static void *run(void *self) { static_cast<Worker *>(self)->body(); return nullptr; }
+    pthread_t id{};
+    bool started{};
+    std::function<void()> body;
+};
 
 class Encoder {
 public:
@@ -92,12 +113,14 @@ public:
 
     bool encode(VIDEO_FRAME_INFO_S &input, std::vector<uint8_t> &out, bool &key)
     {
+        if (timed_out && !drop_late_packets()) return false;
         if (!sdk("SendFrame", RK_MPI_VENC_SendFrame(channel, &input, 1000))) return false;
         VENC_PACK_S pack{};
         VENC_STREAM_S stream{};
         stream.pstPack = &pack;
         stream.u32PackCount = 1;
-        if (!sdk("GetStream", RK_MPI_VENC_GetStream(channel, &stream, 1500))) return false;
+        timed_out = !sdk("GetStream", RK_MPI_VENC_GetStream(channel, &stream, 1500));
+        if (timed_out) return false;
         // The SDK maps the sub-block. pack.u32Offset addresses the parent ring.
         auto *p = static_cast<uint8_t *>(RK_MPI_MB_Handle2VirAddr(pack.pMbBlk));
         bool ok = p && stream.u32PackCount == 1 && pack.u32Len &&
@@ -123,9 +146,24 @@ public:
         if (receiving) RK_MPI_VENC_StopRecvFrame(channel);
         if (channel >= 0) RK_MPI_VENC_DestroyChn(channel);
         channel = -1;
-        receiving = false;
+        receiving = timed_out = false;
     }
 private:
+    // A packet that arrives after its timeout would be taken for the next frame's.
+    bool drop_late_packets()
+    {
+        VENC_CHN_STATUS_S status{};
+        while (sdk("QueryStatus", RK_MPI_VENC_QueryStatus(channel, &status))) {
+            if (!status.u32LeftStreamFrames) return !status.u32LeftPics;
+            VENC_PACK_S pack{};
+            VENC_STREAM_S stream{};
+            stream.pstPack = &pack;
+            stream.u32PackCount = 1;
+            if (!sdk("GetStream", RK_MPI_VENC_GetStream(channel, &stream, 0)) ||
+                !sdk("ReleaseStream", RK_MPI_VENC_ReleaseStream(channel, &stream))) return false;
+        }
+        return false;
+    }
     // SkyDroid's recording QP range (options.cfg MIN_QP/MAX_QP). A failure leaves the SDK defaults.
     void limit_qp()
     {
@@ -140,7 +178,7 @@ private:
         sdk("SetRcParam", RK_MPI_VENC_SetRcParam(channel, &p));
     }
     int channel{-1};
-    bool hevc{}, receiving{};
+    bool hevc{}, receiving{}, timed_out{};
 };
 
 // Memory guards for the RGB path. The camera has 45 MB of RAM and a 78 MB CMA heap.
@@ -248,17 +286,23 @@ public:
         ++captured;
         if (rec_active && record_due(pts)) offer_record(idx, pts);
         if (stream_pacer.take(pts)) {
-            have = encode_stream(idx, pts, frame, key);
+            have = stream_live = encode_stream(idx, pts, frame, key);
             if (have) { ++stream_encoded; stream_failures = 0; }
             else ++stream_failures;
         }
         release(idx);
+        if (requeue_failed) {
+            ca_log("C13 RGB capture lost a buffer; reopening capture");
+            return false;
+        }
         if (stream_failures >= max_stream_failures) {
             ca_log("C13 live stream failed %u times in a row; reopening capture", stream_failures);
             return false;
         }
         return monitor();
     }
+
+    bool live() const { return stream_live; }
 
     bool photo(std::vector<uint8_t> &jpeg)
     {
@@ -292,8 +336,13 @@ public:
         rec_pending = -1;
         writer_quit = false;
         writer_queue.clear();
-        rec_writer = std::thread([this] { writer_loop(); });
-        rec_thread = std::thread([this] { record_loop(); });
+        if (!rec_writer.start([this] { writer_loop(); }) || !rec_thread.start([this] { record_loop(); })) {
+            const int error = errno;
+            ca_log("C13 recording threads could not start: %s", strerror(error));
+            stop_recording();
+            errno = error;
+            return false;
+        }
         rec_active = true;
         ca_log("C13 recording %ux%u at up to %u fps, %u kbps started", sw, sh, rec_fps, kbps);
         return true;
@@ -316,6 +365,7 @@ public:
         if (rec_active) ca_log("C13 recording stopped: %u encoded, %u dropped", rec_encoded.load(), rec_dropped.load());
         rec_active = false; rec_lost = false;
         rec_encoded = 0; rec_dropped = 0; logged_drops = 0;
+        rec_window = 0; rec_encode_us = 0; rec_encode_max_us = 0;
     }
 
     bool recording_lost() const { return rec_lost; }
@@ -406,7 +456,9 @@ private:
     void release(unsigned idx)
     {
         std::lock_guard<std::mutex> g(refs_mutex);
-        if (--refs[idx] == 0 && !queue(idx)) ca_log("C13 RGB capture could not requeue buffer %u", idx);
+        if (--refs[idx] || queue(idx)) return;
+        ca_log("C13 RGB capture could not requeue buffer %u", idx);
+        requeue_failed = true;
     }
 
     VIDEO_FRAME_INFO_S frame_info(unsigned idx, uint64_t pts) const
@@ -445,7 +497,9 @@ private:
           if (rec_pending >= 0) { ++rec_dropped; return; }
           hold(idx);
           rec_pending = int(idx);
-          rec_pending_pts = pts; }
+          rec_pending_pts = pts;
+          // The recording is always the full frame, whatever the live zoom.
+          rec_pending_optics = ca_optics_sample_unzoomed(CA_CAL_WIDE, ca_lens1_hfov(1)); }
         rec_cv.notify_one();
     }
 
@@ -455,11 +509,12 @@ private:
         for (;;) {
             unsigned idx;
             uint64_t pts;
+            ca_optics optics;
             {
                 std::unique_lock<std::mutex> g(rec_mutex);
                 rec_cv.wait(g, [this] { return rec_pending >= 0 || rec_quit; });
                 if (rec_quit) return;
-                idx = unsigned(rec_pending); pts = rec_pending_pts;
+                idx = unsigned(rec_pending); pts = rec_pending_pts; optics = rec_pending_optics;
                 // Free the slot now so the next frame can wait while this one encodes; the buffer
                 // stays held until release() below.
                 rec_pending = -1;
@@ -475,7 +530,7 @@ private:
                 rec_failures = 0;
                 ++rec_encoded;
                 ++rec_window;
-                queue_for_writer(out, pts, key);
+                queue_for_writer(out, pts, key, optics);
             } else if (++rec_failures >= 5) {
                 ca_log("C13 recording encoder failed %u times in a row", rec_failures);
                 rec_lost = true;
@@ -486,12 +541,12 @@ private:
 
     // Hands the frame to the writer thread, so a slow disk never delays the encoder. A full
     // queue pauses the encoder, and the capture side then drops whole frames.
-    void queue_for_writer(std::vector<uint8_t> &out, uint64_t pts, bool key)
+    void queue_for_writer(std::vector<uint8_t> &out, uint64_t pts, bool key, const ca_optics &optics)
     {
         std::unique_lock<std::mutex> g(writer_mutex);
         writer_cv.wait(g, [this] { return writer_queue.size() < writer_depth || writer_quit; });
         if (writer_quit) return;
-        writer_queue.push_back({std::move(out), pts, key});
+        writer_queue.push_back({std::move(out), pts, key, optics});
         out.clear();
         g.unlock();
         writer_cv.notify_all();
@@ -509,7 +564,7 @@ private:
                 writer_queue.pop_front();
             }
             writer_cv.notify_all();
-            sink(frame.data.data(), frame.data.size(), frame.pts, frame.key);
+            sink(frame.data.data(), frame.data.size(), frame.pts, frame.key, frame.optics);
         }
     }
 
@@ -581,7 +636,8 @@ private:
     MB_BLK mb[buffers]{};
     std::mutex refs_mutex;
     unsigned refs[buffers]{};
-    bool streaming{}, grp_created{}, chn_enabled{}, grp_started{};
+    bool streaming{}, grp_created{}, chn_enabled{}, grp_started{}, stream_live{};
+    std::atomic<bool> requeue_failed{false};
     Encoder stream_enc;
     int scaler_out{};
     unsigned captured{}, stream_encoded{}, stream_failures{};
@@ -592,20 +648,21 @@ private:
     bool baseline_set{};
     Resources baseline;
 
-    struct Encoded { std::vector<uint8_t> data; uint64_t pts; bool key; };
+    struct Encoded { std::vector<uint8_t> data; uint64_t pts; bool key; ca_optics optics; };
     static constexpr size_t writer_depth = 4;
-    std::thread rec_writer;
+    Worker rec_writer;
     std::mutex writer_mutex;
     std::condition_variable writer_cv;
     std::deque<Encoded> writer_queue;
     bool writer_quit{};
     Encoder rec_enc;
     C13RecordSink sink;
-    std::thread rec_thread;
+    Worker rec_thread;
     std::mutex rec_mutex;
     std::condition_variable rec_cv;
     int rec_pending{-1};
     uint64_t rec_pending_pts{};
+    ca_optics rec_pending_optics{};
     bool rec_quit{};
     std::atomic<bool> rec_active{false}, rec_lost{false};
     std::atomic<unsigned> rec_encoded{0}, rec_dropped{0}, rec_window{0};
@@ -754,7 +811,10 @@ bool C13Pipeline::video(std::vector<uint8_t> &frame, uint64_t &pts, bool &key, b
         <= plane.bytesused-plane.data_offset;
     pts = uint64_t(b.timestamp.tv_sec)*1000000 + b.timestamp.tv_usec;
     // The sensor runs at its own rate; encode only the frames the configured rate needs.
-    if (valid && !v.pacer.take(pts)) { v.queue(b.index); have = false; return true; }
+    if (valid && !v.pacer.take(pts)) {
+        have = false;
+        return v.queue(b.index) || fail("requeue failed");
+    }
     if (valid) v.convert(v.buffers[b.index].data + plane.data_offset, rotate);
     if (!v.queue(b.index)) return fail("requeue failed");
     if (!valid) return fail(b.flags & V4L2_BUF_FLAG_ERROR ? "driver flagged the frame as bad" : "frame has the wrong size");
@@ -763,6 +823,8 @@ bool C13Pipeline::video(std::vector<uint8_t> &frame, uint64_t &pts, bool &key, b
     v.have_image = true;
     return v.encoder.encode(v.input, frame, key);
 }
+
+bool C13Pipeline::live() const { return !s->rgb || s->rgb->live(); }
 
 bool C13Pipeline::capture_size(unsigned &w, unsigned &h) const
 {

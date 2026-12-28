@@ -5,9 +5,11 @@
 #include <functional>
 #include <memory>
 #include <vector>
+#include "camera_app/calibration.h"
 
 // Receives each encoded full-size recording frame on the recorder's writer thread.
-using C13RecordSink = std::function<void(const uint8_t *annex_b, size_t size, uint64_t pts, bool key)>;
+using C13RecordSink = std::function<void(const uint8_t *annex_b, size_t size, uint64_t pts, bool key,
+                                         const ca_optics &optics)>;
 
 class C13Pipeline {
 public:
@@ -20,6 +22,8 @@ public:
     bool open(unsigned stream, unsigned w, unsigned h, unsigned fps, unsigned kbps, bool hevc);
     // Capture one frame. have is false when this capture produced no live-stream frame.
     bool video(std::vector<uint8_t> &frame, uint64_t &pts, bool &key, bool &have, bool rotate);
+    // False while the live encoder is failing, before video() gives up on it.
+    bool live() const;
     bool photo(std::vector<uint8_t> &jpeg);
     // RGB only: the native capture size that recordings use.
     bool capture_size(unsigned &w, unsigned &h) const;
