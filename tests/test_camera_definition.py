@@ -53,6 +53,8 @@ class Definitions(unittest.TestCase):
         root = ET.parse(ROOT / 'build/camera-definitions/c13.xml')
         names = {p.get('name') for p in root.findall('parameters/parameter')}
         self.assertIn('VIDEO_SUB_CODEC', names)
+        for name in ('VIDEO_MAIN_FPS', 'VIDEO_SUB_FPS', 'REC_MAIN_FPS', 'REC_MAIN_KBPS'):
+            self.assertIn(name, names)
         self.assertNotIn('VIDEO_SUB_RES', names)
 
     def test_target_capabilities(self):
