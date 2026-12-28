@@ -37,26 +37,35 @@ int basic_palette_idx_set(void *p, int v) {
 APP = r"""
 #include "palette.h"
 #include <cstdarg>
+static C13Palette *current;
 void ca_log(const char *format, ...) {
     va_list args;
     va_start(args, format);
     vprintf(format, args);
     va_end(args);
     puts("");
+    // Hangs if the log is written with the palette lock held.
+    uint8_t value;
+    if (current) current->get(&value);
 }
 static int64_t now_ms() {
     timespec t{};
     clock_gettime(CLOCK_MONOTONIC, &t);
     return int64_t(t.tv_sec)*1000 + t.tv_nsec/1000000;
 }
-// Steps: get (once), read (get until it answers), sleep, or a palette to set.
+// Steps: get (once), read (get until it answers), failed, sleep, or a palette to set.
 int main(int argc, char **argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    C13Palette palette(argv[1], 300);
+    C13Palette palette(argv[1], 300, 100);
+    current = &palette;
     for (int i = 2; i < argc; ++i) {
         const std::string step = argv[i];
-        if (step == "sleep") { usleep(1500000); continue; }
+        if (step == "sleep") { usleep(2500000); continue; }
         uint8_t value = 99;
+        if (step == "failed") {
+            if (palette.failed(&value)) printf("failed %u\n", value); else puts("no failure");
+            continue;
+        }
         int rc;
         const int64_t give_up = now_ms() + 1000;
         do {
@@ -116,8 +125,8 @@ class PaletteTest(unittest.TestCase):
 
     def test_select(self):
         self.module.write_text("0")
-        self.assertEqual(self.run_app("get", "read", "10", "get", "sleep", "3", "get", "sleep", "get"),
-                         ["EAGAIN", "0", "ok", "10", "ok", "3", "3"])
+        self.assertEqual(self.run_app("get", "read", "10", "read", "3", "sleep", "get", "failed"),
+                         ["EAGAIN", "0", "ok", "10", "ok", "3", "no failure"])
         self.assertEqual(self.module.read_text(), "3")
         # The new choice is read back by the next app start.
         self.assertEqual(self.run_app("read"), ["3"])
@@ -129,7 +138,8 @@ class PaletteTest(unittest.TestCase):
     def test_module_ignores_or_fails(self):
         self.module.write_text("4")
         failed = "C13 thermal palette 3 could not be set: Input/output error"
-        self.assertEqual(self.run_app("3", "sleep", "read", FAKE_IGNORE="1"), ["ok", failed, "4"])
+        self.assertEqual(self.run_app("3", "sleep", "failed", "failed", "read", FAKE_IGNORE="1"),
+                         ["ok", failed, "failed 3", "no failure", "4"])
         self.module.unlink()
         self.assertEqual(self.run_app("read", "3", "sleep"), ["EAGAIN", "ok", failed])
 
@@ -138,9 +148,25 @@ class PaletteTest(unittest.TestCase):
         failed = "C13 thermal palette 3 could not be set: Connection timed out"
         for body in ("exec sleep 5\n", "echo 3\nexec sleep 5 >&-\n"):
             slow = self.script("slow", body)
-            self.assertEqual(self.run_app("get", "3", "get", "sleep", helper=slow), ["EAGAIN", "ok", "3", failed])
+            self.assertEqual(self.run_app("get", "3", "get", "sleep", helper=slow), ["EAGAIN", "ok", "EAGAIN", failed])
         self.assertEqual(self.run_app("3", "sleep", helper=self.dir / "missing"),
                          ["ok", "C13 thermal palette 3 could not be set: Input/output error"])
+
+    def test_requested_is_not_reported_as_read(self):
+        """A choice the module has not taken is never given as its palette."""
+        self.module.write_text("4")
+        self.assertEqual(self.run_app("read", "3", "get", FAKE_IGNORE="1")[:3], ["4", "ok", "EAGAIN"])
+
+    def test_retries_are_spaced(self):
+        """A module that is busy for a while still gets the palette, and nothing is reported as failed."""
+        calls = self.dir / "busy_calls"
+        busy = self.script("busy", f'date +%s%N >> {calls}\n[ $(wc -l < {calls}) -gt 3 ] || exit 1\n'
+                                   f'exec {self.helper} "$@"\n')
+        self.module.write_text("0")
+        self.assertEqual(self.run_app("3", "sleep", "get", "failed", helper=busy), ["ok", "3", "no failure"])
+        times = [int(t) for t in calls.read_text().split()]
+        self.assertEqual(len(times), 4)
+        self.assertTrue(all(b - a >= 95e6 for a, b in zip(times, times[1:])), times)
 
     def test_select_again_after_outside_change(self):
         """Selecting the palette already shown still reaches the module."""

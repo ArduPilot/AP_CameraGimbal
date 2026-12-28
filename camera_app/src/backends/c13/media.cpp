@@ -203,6 +203,7 @@ public:
     int set_thermal_gain(uint8_t) override { return unsupported(); }
     int get_thermal_palette(uint8_t *value) override { return palette.get(value); }
     int set_thermal_palette(uint8_t value) override { return palette.set(value); }
+    bool thermal_palette_failed(uint8_t *value) override { return palette.failed(value); }
     int set_inverted(bool on) override
     {
         // Both C13 sensors are upside down in the normal, underslung mount.
