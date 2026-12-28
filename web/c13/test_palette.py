@@ -36,15 +36,40 @@ int basic_palette_idx_set(void *p, int v) {
 """
 APP = r"""
 #include "palette.h"
-#include <cstring>
+#include <cstdarg>
+void ca_log(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+    puts("");
+}
+static int64_t now_ms() {
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return int64_t(t.tv_sec)*1000 + t.tv_nsec/1000000;
+}
+// Steps: get (once), read (get until it answers), sleep, or a palette to set.
 int main(int argc, char **argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     C13Palette palette(argv[1], 300);
-    uint8_t value = 99;
     for (int i = 2; i < argc; ++i) {
-        int rc = strcmp(argv[i], "get") ? palette.set(uint8_t(atoi(argv[i]))) : palette.get(&value);
-        if (rc) printf("%s ", errno == EINVAL ? "EINVAL" : errno == ETIMEDOUT ? "ETIMEDOUT" : "EIO");
-        else if (!strcmp(argv[i], "get")) printf("%u ", value);
-        else printf("ok ");
+        const std::string step = argv[i];
+        if (step == "sleep") { usleep(1500000); continue; }
+        uint8_t value = 99;
+        int rc;
+        const int64_t give_up = now_ms() + 1000;
+        do {
+            const int64_t before = now_ms();
+            rc = step == "get" || step == "read" ? palette.get(&value) : palette.set(uint8_t(atoi(argv[i])));
+            const int error = errno;
+            if (now_ms() - before > 100) puts("BLOCKED");
+            if (rc && step == "read") usleep(5000);
+            errno = error;
+        } while (rc && step == "read" && now_ms() < give_up);
+        if (rc) puts(errno == EINVAL ? "EINVAL" : errno == EAGAIN ? "EAGAIN" : "other");
+        else if (value != 99) printf("%u\n", value);
+        else puts("ok");
     }
 }
 """
@@ -64,8 +89,8 @@ class PaletteTest(unittest.TestCase):
                         f'-DTHERMAL_BUS="{cls.dir}/bus"',
                         C13 / "temperatures.c", "-ldl"], check=True)
         cls.app = cls.dir / "app"
-        subprocess.run(["c++", "-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-I", C13, "-o", cls.app,
-                        cls.dir / "app.cpp", "-lpthread"], check=True)
+        subprocess.run(["c++", "-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-I", C13,
+                        "-I", C13.parents[2] / "include", "-o", cls.app, cls.dir / "app.cpp", "-lpthread"], check=True)
         cls.module = cls.dir / "module"
         cls.bus = cls.dir / "bus"
 
@@ -81,31 +106,49 @@ class PaletteTest(unittest.TestCase):
 
     def run_app(self, *steps, helper=None, **env):
         return subprocess.run([self.app, helper or self.helper, *steps], env=self.env(**env), check=True, timeout=10,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.split()
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.splitlines()
+
+    def script(self, name, body):
+        path = self.dir / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o700)
+        return path
 
     def test_select(self):
         self.module.write_text("0")
-        self.assertEqual(self.run_app("get", "10", "get", "3", "get"), ["0", "ok", "10", "ok", "3"])
+        self.assertEqual(self.run_app("get", "read", "10", "get", "sleep", "3", "get", "sleep", "get"),
+                         ["EAGAIN", "0", "ok", "10", "ok", "3", "3"])
         self.assertEqual(self.module.read_text(), "3")
         # The new choice is read back by the next app start.
-        self.assertEqual(self.run_app("get"), ["3"])
+        self.assertEqual(self.run_app("read"), ["3"])
 
     def test_invalid(self):
         self.module.write_text("4")
-        self.assertEqual(self.run_app("1", "12", "get"), ["EINVAL", "EINVAL", "4"])
+        self.assertEqual(self.run_app("1", "12", "read"), ["EINVAL", "EINVAL", "4"])
 
     def test_module_ignores_or_fails(self):
         self.module.write_text("4")
-        self.assertEqual(self.run_app("3", "get", FAKE_IGNORE="1"), ["EIO", "4"])
+        failed = "C13 thermal palette 3 could not be set: Input/output error"
+        self.assertEqual(self.run_app("3", "sleep", "read", FAKE_IGNORE="1"), ["ok", failed, "4"])
         self.module.unlink()
-        self.assertEqual(self.run_app("get", "3"), ["EIO", "EIO"])
+        self.assertEqual(self.run_app("read", "3", "sleep"), ["EAGAIN", "ok", failed])
 
     def test_hung_helper(self):
-        slow = self.dir / "slow"
-        slow.write_text("#!/bin/sh\nexec sleep 5\n")
-        slow.chmod(0o700)
-        self.assertEqual(self.run_app("3", helper=slow), ["ETIMEDOUT"])
-        self.assertEqual(self.run_app("3", helper=self.dir / "missing"), ["EIO"])
+        """The caller never waits, and the limit also covers a helper that closed its output."""
+        failed = "C13 thermal palette 3 could not be set: Connection timed out"
+        for body in ("exec sleep 5\n", "echo 3\nexec sleep 5 >&-\n"):
+            slow = self.script("slow", body)
+            self.assertEqual(self.run_app("get", "3", "get", "sleep", helper=slow), ["EAGAIN", "ok", "3", failed])
+        self.assertEqual(self.run_app("3", "sleep", helper=self.dir / "missing"),
+                         ["ok", "C13 thermal palette 3 could not be set: Input/output error"])
+
+    def test_select_again_after_outside_change(self):
+        """Selecting the palette already shown still reaches the module."""
+        calls = self.dir / "calls"
+        counted = self.script("counted", f'echo "$*" >> {calls}\nexec {self.helper} "$@"\n')
+        self.module.write_text("0")
+        self.run_app("3", "sleep", "3", "sleep", helper=counted)
+        self.assertEqual(calls.read_text().splitlines(), ["--palette 3", "--palette 3"])
 
     def helper_rc(self, *args):
         return subprocess.run([self.helper, *args], env=self.env(), stdout=subprocess.DEVNULL,
