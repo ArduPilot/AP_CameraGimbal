@@ -1,6 +1,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "camera_app/calibration.h"
 #include "camera_app/metadata.h"
 #include "camera_app/still.h"
 #include "camera_app/directories.h"
@@ -160,7 +161,10 @@ int main(void)
     ca_metadata_set_vehicle_attitude(0.1f, -0.05f, (float)(M_PI / 2.0));
     ca_metadata_set_gimbal_attitude(0.0f, (float)(-M_PI / 4.0),
                                     (float)(-M_PI / 6.0));
+    // A full-frame image is tagged 1x, whatever the live zoom.
+    assert(ca_optics_sample_unzoomed(CA_CAL_WIDE, 0).pose.zoom == 1);
     ca_metadata_snapshot(&metadata);
+    assert(metadata.zoom == 2.5f);
     assert(!metadata.have_position);
     assert(metadata.have_vehicle_attitude && metadata.have_gimbal_attitude);
     check_segments(&metadata, &captured_at, false);

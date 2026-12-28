@@ -69,6 +69,8 @@ float ca_correct_hfov(float nominal, unsigned focal_e4, float digital_zoom = 1);
 // nominal_hfov is the frame's uncalibrated HFOV at its actual optical and digital zoom.
 ca_optics ca_optics_sample(ca_cal_lens lens, float nominal_hfov, uint64_t frame_ms);
 // The same correction for a raw pose the caller already holds for the image.
+// For an image the live zoom does not crop: tagged 1x.
+ca_optics ca_optics_sample_unzoomed(ca_cal_lens lens, float nominal_hfov);
 ca_optics ca_optics_from_pose(ca_cal_lens lens, float nominal_hfov, const ca_metadata &raw);
 // "optics":{...} JSON member saying which lens and what calibration the pose already includes.
 size_t ca_optics_json(const ca_optics &optics, char *output, size_t capacity);
