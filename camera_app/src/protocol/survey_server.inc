@@ -69,6 +69,12 @@ static bool gimbal_session(const ca_mavlink_server *s)
 bool ca_mavlink_server_survey_owns_gimbal(const ca_mavlink_server *s)
 { return s && gimbal_session(s) && s->survey->owned; }
 
+int ca_mavlink_server_hold_radar(ca_mavlink_server *s)
+{
+    if(!s || !radar_running(s) || !s->survey->owned) return 0;
+    return ca_backend_set_gimbal_rates(s->backend,0,0);
+}
+
 static bool survey_navigation_allowed(const survey_runtime &v,uint64_t now)
 {
     // QuadPlane can use a different cross-track convention while hovering.
@@ -334,6 +340,8 @@ static void update_radar(ca_mavlink_server *s,uint64_t now)
 {
     auto &v=*s->survey;
     if(v.radar_ms && now-v.radar_ms<50) return;
+    // After a blocked loop (a photo) the gimbal was held, which is not a stall.
+    if(now-v.radar_ms>500) v.radar_ref_ms=0;
     v.radar_ms=now;
     ca_gimbal_attitude a;
     if(!ca_backend_gimbal_attitude(s->backend,&a) || now<a.timestamp_ms || now-a.timestamp_ms>500) {
