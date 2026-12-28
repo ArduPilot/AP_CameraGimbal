@@ -199,6 +199,12 @@ CHECKS = r"""
     rejected({proxy_video1_name: ''}, 'proxy_video1_name');
     rejected({main_alias: 'live/main'}, 'main_alias');
     rejected({sub_alias: 'sub 264'}, 'sub_alias');
+    rejected({proxy_host: 'bad=host'}, 'proxy_host');
+    reset();
+    field('main_alias').value = 'stream=1';
+    field('sub_alias').value = 'stream=2';
+    submit(); assert(blocked === false, 'SkyDroid aliases rejected');
+    assert(field('main_alias').validity.valid && field('sub_alias').validity.valid, 'alias pattern');
     rejected({proxy_publish_password: 'bad"password'}, 'proxy_publish_password');
     rejected({mavlink_system_id: '256'}, 'mavlink_system_id');
     rejected({mavlink_system_id: '1.5'}, 'mavlink_system_id');

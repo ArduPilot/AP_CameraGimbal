@@ -5279,7 +5279,7 @@ static void append_parameter_field(APC_StringBuffer *page, const char *config,
             } else if (!strcmp(parameter->form_name, "network_uart_device_override")) {
                 page->append(" list=uart_device_override_choices");
             } else if (!strcmp(parameter->key, "alias")) {
-                page->append(" pattern=\"[A-Za-z0-9._-]*\" title=\"");
+                page->append(" pattern=\"[A-Za-z0-9._=-]*\" title=\"");
                 page->append_html(T(parameter->help));
                 page->append("\"");
             }
