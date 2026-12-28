@@ -1,6 +1,7 @@
 // Query and control the WN2640 with the C13's installed infrared SDK.
 // This short-lived process owns its handles and file descriptors for one request.
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdbool.h>
@@ -10,6 +11,10 @@
 #include <string.h>
 #include <sys/file.h>
 #include <unistd.h>
+
+#ifndef THERMAL_BUS
+#define THERMAL_BUS "/dev/i2c-1"
+#endif
 
 struct frame_extrema {
     float maximum_c, minimum_c;
@@ -60,14 +65,20 @@ static int palette(void *lib, void *commands, const char *value)
     int current = -1;
     if (!get || !set || get(commands, &current)) return 1;
     if (value) {
-        const int wanted = atoi(value);
-        if (current != wanted && set(commands, wanted)) return 1;
+        char *end;
+        errno = 0;
+        const long wanted = strtol(value, &end, 10);
+        if (errno || end == value || *end || wanted < 0 || wanted > 11 || wanted == 1) {
+            fprintf(stderr, "thermal palette must be 0 or 2 to 11\n");
+            return 2;
+        }
+        if (current != wanted && set(commands, (int)wanted)) return 1;
         for (unsigned attempt = 0; current != wanted && attempt < 5; ++attempt) {
             usleep(50000);
             if (get(commands, &current)) return 1;
         }
         if (current != wanted) {
-            fprintf(stderr, "thermal palette is %d after setting %d\n", current, wanted);
+            fprintf(stderr, "thermal palette is %d after setting %ld\n", current, wanted);
             return 1;
         }
     }
@@ -81,8 +92,10 @@ int main(int argc, char **argv)
     const bool colours = (argc == 2 || argc == 3) && !strcmp(argv[1], "--palette");
     if (argc != 1 && !video && !colours) return 2;
     // One process at a time: a command is several I2C transfers.
-    const int lock = open("/dev/i2c-1", O_RDONLY | O_CLOEXEC);
-    if (lock >= 0) flock(lock, LOCK_EX);
+    const int lock = open(THERMAL_BUS, O_RDONLY | O_CLOEXEC);
+    int locked = -1;
+    if (lock >= 0) while ((locked = flock(lock, LOCK_EX)) && errno == EINTR) {}
+    if (locked) { perror("thermal bus lock"); return 1; }
     void *cam = dlopen("libircam.so", RTLD_NOW | RTLD_GLOBAL);
     void *bus = dlopen("libiri2c.so", RTLD_NOW | RTLD_GLOBAL);
     void *cmd = dlopen("libircmd.so", RTLD_NOW);
@@ -96,7 +109,7 @@ int main(int argc, char **argv)
     void *control = NULL;
     if (make_control(&control) || !control) return 1;
     void *transport = make_bus(control);
-    if (!transport || open_bus(transport, "/dev/i2c-1") != 0) return 1;
+    if (!transport || open_bus(transport, THERMAL_BUS) != 0) return 1;
     void *commands = make_command(control);
     if (!commands) return 1;
     if (video) return start_video(cmd, commands);

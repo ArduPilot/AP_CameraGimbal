@@ -61,19 +61,26 @@ class PaletteTest(unittest.TestCase):
             subprocess.run(["cc", "-shared", "-fPIC", "-o", cls.dir / f"lib{name}.so", cls.dir / "sdk.c"], check=True)
         cls.helper = cls.dir / "c13-temperatures"
         subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-o", cls.helper,
+                        f'-DTHERMAL_BUS="{cls.dir}/bus"',
                         C13 / "temperatures.c", "-ldl"], check=True)
         cls.app = cls.dir / "app"
         subprocess.run(["c++", "-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-I", C13, "-o", cls.app,
                         cls.dir / "app.cpp", "-lpthread"], check=True)
         cls.module = cls.dir / "module"
+        cls.bus = cls.dir / "bus"
+
+    def setUp(self):
+        self.bus.touch()
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    def env(self, **env):
+        return {**os.environ, "LD_LIBRARY_PATH": str(self.dir), "FAKE_PALETTE": str(self.module), **env}
+
     def run_app(self, *steps, helper=None, **env):
-        env = {**os.environ, "LD_LIBRARY_PATH": str(self.dir), "FAKE_PALETTE": str(self.module), **env}
-        return subprocess.run([self.app, helper or self.helper, *steps], env=env, check=True, timeout=10,
+        return subprocess.run([self.app, helper or self.helper, *steps], env=self.env(**env), check=True, timeout=10,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.split()
 
     def test_select(self):
@@ -99,6 +106,24 @@ class PaletteTest(unittest.TestCase):
         slow.chmod(0o700)
         self.assertEqual(self.run_app("3", helper=slow), ["ETIMEDOUT"])
         self.assertEqual(self.run_app("3", helper=self.dir / "missing"), ["EIO"])
+
+    def helper_rc(self, *args):
+        return subprocess.run([self.helper, *args], env=self.env(), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=10).returncode
+
+    def test_helper_input(self):
+        self.module.write_text("4")
+        for bad in ("abc", "3x", "", "1", "12", "-1"):
+            self.assertEqual(self.helper_rc("--palette", bad), 2, bad)
+        self.assertEqual(self.module.read_text(), "4")
+        for good in ("0", "2", "11"):
+            self.assertEqual(self.helper_rc("--palette", good), 0, good)
+
+    def test_helper_needs_the_lock(self):
+        self.module.write_text("4")
+        self.bus.unlink()
+        self.assertEqual(self.helper_rc("--palette", "3"), 1)
+        self.assertEqual(self.module.read_text(), "4")
 
 
 if __name__ == "__main__":
