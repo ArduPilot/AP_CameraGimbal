@@ -34,7 +34,7 @@
 #define APCAM_HAVE_VIDEO_BITRATE 1
 #define APCAM_DEFAULT_MAIN_BITRATE_KBPS 3072
 #define APCAM_HAVE_VIDEO_FRAME_RATE 1
-#define APCAM_DEFAULT_MAIN_FPS 16 // the RGB live stream; REC_MAIN_FPS sets the recording rate
+#define APCAM_DEFAULT_MAIN_FPS 15 // the RGB live stream, every second sensor frame; REC_MAIN_FPS sets the recording rate
 #define APCAM_HAVE_RECORD_BITRATE 1
 #define APCAM_DEFAULT_RECORD_BITRATE_KBPS 8192 // the average (VBR); SkyDroid's stock rate
 #define APCAM_HAVE_RECORD_FPS 1

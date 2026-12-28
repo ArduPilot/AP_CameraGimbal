@@ -35,7 +35,7 @@ int main(void)
     struct ca_config c;
     ca_config_defaults(&c);
     // RGB live stream, RGB recording and thermal each have their own rate and bitrate
-    assert(c.main_bitrate_kbps == 3072 && c.main_frame_rate == 16);
+    assert(c.main_bitrate_kbps == 3072 && c.main_frame_rate == 15);
     assert(c.record_bitrate_kbps == 8192 && c.record_frame_rate == 30);
     assert(c.sub_bitrate_kbps == 768 && c.sub_frame_rate == 15);
     // the stock SkyDroid RTSP names
