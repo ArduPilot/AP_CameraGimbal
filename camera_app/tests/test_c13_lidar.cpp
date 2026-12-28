@@ -44,6 +44,16 @@ int main()
     assert(feed_all(&parser, none, sizeof(none), &range) == 1);
     assert(range == 0.0f);
 
+    // a range beyond the laser's 1000 m is a damaged reply, not a reading
+    parser = {};
+    const uint8_t far_away[] = {0x55, 0xAA, 0x88, 0x01, 0xFF, 0x2B, 0x00, 0x00};
+    range = -1.0f;
+    assert(feed_all(&parser, far_away, sizeof(far_away), &range) == 1);
+    assert(range == 0.0f);
+    const uint8_t limit[] = {0x55, 0xAA, 0x88, 0x01, 0xFF, 0x27, 0x10, 0x00};
+    assert(feed_all(&parser, limit, sizeof(limit), &range) == 1);
+    assert(range == 1000.0f);
+
     // other commands are not measure replies
     parser = {};
     const uint8_t other[] = {0x55, 0xAA, 0x89, 0x01, 0xFF, 0x00, 0x34, 0xBB};

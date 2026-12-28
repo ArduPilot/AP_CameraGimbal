@@ -3,6 +3,8 @@
 #include "camera_app/backend.h"
 #include "camera_app/binlog.h"
 #include "camera_app/c13_lidar.h"
+#include "camera_app/log.h"
+#include "camera_app/metadata.h"
 #include "camera_app/udp_transport.h"
 #include "apcam/gimbal_transform.h"
 #include <cmath>
@@ -47,6 +49,7 @@ int unsupported() { errno = ENOTSUP; return -1; }
 // The laser's power pin, set with the register writes SkyDroid's app uses.
 constexpr uint32_t lidar_mux = 0xFF538000, lidar_direction = 0xFF530008, lidar_level = 0xFF530000;
 constexpr unsigned lidar_start_ms = 1000; // the laser answers about a second after power
+constexpr unsigned lidar_retry_ms = 1000;
 bool write_register(uint32_t address, uint32_t value)
 {
     const uint32_t page = uint32_t(sysconf(_SC_PAGESIZE));
@@ -62,11 +65,11 @@ bool write_register(uint32_t address, uint32_t value)
 bool lidar_power(bool on)
 {
     if (!on) return write_register(lidar_level, 0x00080000) && write_register(lidar_direction, 0x00080000);
-    bool ok = write_register(lidar_mux, 0x70000000);
+    if (!write_register(lidar_mux, 0x70000000)) return false;
     usleep(30000);
-    ok = ok && write_register(lidar_direction, 0x00080008);
+    if (!write_register(lidar_direction, 0x00080008)) return false;
     usleep(30000);
-    return ok && write_register(lidar_level, 0x00080008);
+    return write_register(lidar_level, 0x00080008);
 }
 }
 
@@ -81,7 +84,8 @@ struct ca_backend {
     bool stop_pending{};
     int lidar_fd{-1};
     bool lidar_on{};
-    uint64_t lidar_started{};
+    bool lidar_powered{true}; // the pin is unknown at startup, so it is driven low first
+    uint64_t lidar_started{}, lidar_retry{}, lidar_polled{};
     ca_c13_lidar_parser lidar_parser{};
     ca_lidar_range lidar{};
     bool have_lidar{};
@@ -132,6 +136,7 @@ int ca_backend_open(ca_backend **out, const ca_backend_config *config)
     (*out)->config = *config;
     if (!(*out)->config.uart_device) (*out)->config.uart_device = "/dev/ttyS4";
     if (!(*out)->config.lidar_device) (*out)->config.lidar_device = "/dev/ttyS3";
+    ca_backend_set_lidar(*out, false);
     return 0;
 }
 static bool fresh_pose(const ca_backend *b)
@@ -255,48 +260,91 @@ int ca_backend_prepare_photo(ca_backend *b)
     return ca_backend_set_gimbal_rates(b, 0, 0);
 }
 
-static void read_lidar(ca_backend *b)
+static void read_lidar(ca_backend *b, uint64_t now)
 {
+    // Bytes that waited while a photo blocked the loop have no sample time.
+    if (b->lidar_polled && now - b->lidar_polled > fresh_ms) {
+        tcflush(b->lidar_fd, TCIFLUSH);
+        b->lidar_parser = {};
+    }
+    b->lidar_polled = now;
     uint8_t bytes[32];
     const ssize_t n = read(b->lidar_fd, bytes, sizeof(bytes));
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        close(b->lidar_fd);
+        b->lidar_fd = -1;
+        b->lidar_retry = now + lidar_retry_ms;
+        return;
+    }
     for (ssize_t i = 0; i < n; ++i) {
         float range_m;
         if (!ca_c13_lidar_feed(&b->lidar_parser, bytes[i], &range_m)) continue;
-        b->lidar = {range_m, now_ms()};
+        b->lidar = {range_m, now};
         b->have_lidar = true;
         ca_binlog_lidar(range_m, true);
     }
 }
 
+// Reopen the laser UART after a read error, once a second.
+static void service_lidar(ca_backend *b, uint64_t now)
+{
+    if (!b->lidar_on) return;
+    if (b->lidar_fd < 0) {
+        if (now < b->lidar_retry) return;
+        b->lidar_fd = open_link(b->config.lidar_device, B115200);
+        if (b->lidar_fd < 0) { b->lidar_retry = now + lidar_retry_ms; return; }
+        b->lidar_parser = {};
+        b->lidar_polled = 0;
+    }
+    read_lidar(b, now);
+}
+
 int ca_backend_set_lidar(ca_backend *b, bool enabled)
 {
     if (!b) { errno = EINVAL; return -1; }
-    if (enabled == b->lidar_on) return 0;
+    const uint64_t now = now_ms();
+    if (enabled && b->lidar_on) return 0;
+    if (!enabled && !b->lidar_on && !b->lidar_powered) return 0;
+    // Caller retries come every 50 ms, so a failure waits before trying again.
+    if (now < b->lidar_retry) { errno = EAGAIN; return -1; }
     if (!enabled) {
-        close(b->lidar_fd);
+        if (b->lidar_fd >= 0) close(b->lidar_fd);
         b->lidar_fd = -1;
         b->lidar_on = b->have_lidar = false;
-        return lidar_power(false) ? 0 : -1;
+        ca_metadata_set_lidar(0.0f, 0U);
+        if (!lidar_power(false)) {
+            b->lidar_retry = now + lidar_retry_ms;
+            ca_log("C13 laser: cannot switch the power off: %s", strerror(errno));
+            return -1;
+        }
+        b->lidar_powered = false;
+        return 0;
     }
     b->lidar_fd = open_link(b->config.lidar_device, B115200);
-    if (b->lidar_fd < 0) return -1;
-    if (!lidar_power(true)) {
-        close(b->lidar_fd);
+    // Some of the power writes may land before one fails, so off must write again.
+    b->lidar_powered = true;
+    if (b->lidar_fd < 0 || !lidar_power(true)) {
+        const int error = b->lidar_fd < 0 ? errno : EIO;
+        if (b->lidar_fd >= 0) close(b->lidar_fd);
         b->lidar_fd = -1;
-        errno = EIO;
+        b->lidar_retry = now + lidar_retry_ms;
+        ca_log("C13 laser: cannot switch the power on: %s", strerror(error));
+        errno = error;
         return -1;
     }
     b->lidar_parser = {};
-    b->lidar_started = now_ms();
+    b->lidar_polled = 0;
+    b->lidar_started = now;
     b->lidar_on = true;
     return 0;
 }
 bool ca_backend_take_lidar_override(ca_backend *) { return false; }
 int ca_backend_request_lidar(ca_backend *b)
 {
-    if (!b || !b->lidar_on || now_ms() - b->lidar_started < lidar_start_ms) return 0;
+    if (!b || !b->lidar_on || b->lidar_fd < 0 || now_ms() - b->lidar_started < lidar_start_ms) return 0;
     uint8_t frame[CA_C13_LIDAR_FRAME];
     ca_c13_lidar_request(frame);
+    b->lidar_parser = {}; // a reply cut short must not join the next one
     return write(b->lidar_fd, frame, sizeof(frame)) == sizeof(frame) ? 0 : -1;
 }
 bool ca_backend_lidar(const ca_backend *b, ca_lidar_range *range)
@@ -309,7 +357,7 @@ bool ca_backend_lidar(const ca_backend *b, ca_lidar_range *range)
 void ca_backend_periodic(ca_backend *b)
 {
     const uint64_t now = now_ms();
-    if (b->lidar_fd >= 0) read_lidar(b);
+    service_lidar(b, now);
     if (b->fd < 0) {
         if (!b->config.uart_device || !*b->config.uart_device || now < b->retry) return;
         b->retry = now + 1000;
@@ -377,6 +425,7 @@ bool ca_backend_recording(const ca_backend *b)
 const char *ca_backend_name(const ca_backend *) { return "c13"; }
 void ca_backend_close(ca_backend *b)
 {
+    if (b) b->lidar_retry = 0;
     ca_backend_set_lidar(b, false);
     if (b && b->fd >= 0) {
         send_frame(b, "GSM", "0000");
