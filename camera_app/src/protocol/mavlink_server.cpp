@@ -2691,7 +2691,7 @@ static bool live_config_parameter(size_t index)
     // Sensor mounting is applied at capture startup, so it needs a restart.
     if (strcmp(name, "MOUNT_ORIENT") == 0) return false;
     if (strcmp(name, "CAM_PHOTOSCOPE") == 0) return true;
-    if (strcmp(name, "THERMAL_PALETTE") == 0) return APCAM_HAVE_THERMAL;
+    if (strcmp(name, "THERMAL_PALETTE") == 0) return APCAM_HAVE_THERMAL_PALETTE;
     if (strcmp(name, "THERMAL_GAIN") == 0) return APCAM_HAVE_THERMAL_GAIN;
     int camera_index = ca_camera_param_find(name);
     struct ca_camera_parameter p;
