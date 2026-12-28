@@ -4213,6 +4213,7 @@ void ca_mavlink_server_periodic(struct ca_mavlink_server *server)
 void ca_mavlink_server_close(struct ca_mavlink_server *server)
 {
     if (server == NULL) return;
+    survey_pause(server,"survey stopped: shutting down");
     stop_tracking_rate(server);
     ca_support_mavlink_close(server->support);
     for (unsigned i = 0; i < CA_MAVLINK_CLIENTS; i++) close_client(server, i);
