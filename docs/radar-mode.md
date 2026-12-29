@@ -1,7 +1,7 @@
 # Radar survey pattern
 
 The **radar** survey pattern sweeps the camera in yaw from one limit of its travel to the other and
-back, continuously, with the pitch held level with the horizon. It is available
+back, continuously, at a fixed pitch (level with the horizon unless you choose another), which the pilot can move. It is available
 on every camera with a Mode menu: MT11, A8, ZR10, C11, C13, the RPi/CADDX camera and the native ZT30.
 The Z1 Mini has no Mode menu, and the ZT30 RAM build cannot command gimbal rates. Radar is a value
 of the `SURV_PATTERN` setting, so it is started like [Survey mode](survey-mode.md) and shares its
@@ -35,7 +35,7 @@ Radar stops, and the gimbal stops moving, when:
 - another controller takes the gimbal (*survey paused: gimbal takeover*),
 - manual control (web, SIYI or UniGCS) or an ROI command is used while radar still waits for the gimbal. Once
   radar has the gimbal these are ignored, as is image tracking: stop the survey first,
-- the ownership grant times out, or `[survey]` settings are saved (including changing the pattern),
+- the ownership grant times out, or `[survey]` settings other than the radar pitch are saved (including changing the pattern),
 - the camera app closes.
 
 It does not need position targeting, terrain or flight-controller telemetry, and
@@ -46,6 +46,10 @@ takes no survey images; it only moves the gimbal. An `IMAGE_START_CAPTURE` from 
 | Parameter | INI key | Default | Meaning |
 | --- | --- | --- | --- |
 | RADAR_RATE | `[survey] radar_rate` | 0 | Yaw rate in deg/s. 0 uses the gimbal maximum (`APCAM_GIMBAL_RATE_MAX`); larger values are limited to it |
+| RADAR_PITCH | `[survey] radar_pitch` | 0 | Pitch in degrees from the horizon, negative down. Values outside the gimbal's pitch limits are refused |
+| RADAR_PITCH_SRC | `[survey] radar_pitch_source` | 0 (`set`) | Pitch at the start of a sweep: 0 `RADAR_PITCH`, 1 (`current`) the pitch the gimbal already has |
+| RADAR_PITCH_CH | `[survey] radar_pitch_ch` | 0 | RC channel (1–18) of a stick that moves the pitch during the sweep. 0 for none |
+| RADAR_PITCH_RT | `[survey] radar_pitch_rate` | 20 | Pitch rate in deg/s at full stick |
 
 The sweep also reverses if the yaw stops advancing for 1.5 s, because a real stop can sit short of the
 nominal limit (the C13's right side halts at about 86° of the nominal 90°). The sweep reverses before each yaw limit, by 3° or the distance travelled in 0.3 s if that is more (`APCAM_GIMBAL_YAW_MIN` / `APCAM_GIMBAL_YAW_MAX`
@@ -54,8 +58,25 @@ near the end of travel, such as the C13, slow the sweep over the last few degree
 Gimbals with continuous yaw (MT11, ZT30) sweep through the front and turn back before the rear seam.
 The commanded rate is never below 6°/s (or the gimbal maximum if lower), because gimbals ignore rates inside their dead zone.
 
-Pitch is commanded to 0°, level with the horizon: the gimbal's pitch feedback is already stabilized,
-so the sweep stays level when the aircraft pitches.
+Pitch is held relative to the horizon, because the gimbal's pitch feedback is already stabilized: the sweep
+does not tilt when the aircraft pitches.
+
+## Choosing the pitch
+
+- **A fixed pitch:** set `RADAR_PITCH`. It can be changed during a sweep without pausing it.
+- **The current pitch:** set `RADAR_PITCH_SRC` to 1, point the camera, then start the sweep. It is read when the camera
+  takes control of the gimbal, so with `SURV_AUTOSTART` it is the pitch on arming.
+- **The pilot's stick, during the sweep:** set `RADAR_PITCH_CH` to the RC channel of a self-centring stick. The pitch moves
+  while the stick is held and stays where it is when released. Yaw keeps sweeping. This works with either start pitch.
+
+The camera reads the stick from the `RC_CHANNELS` message, which it asks the flight controller for. Above 1500 µs always
+tilts up; reverse the channel in the transmitter if needed, as `RCx_REVERSED` does not change this message. If the
+message stops or the channel has no signal, the pitch is held.
+
+The channel can be the one assigned to the mount pitch in ArduPilot (`RCx_OPTION` 213), as long as the flight
+controller leaves the camera in control when that stick moves, as ArduPilot master does. Builds of the
+`pr-mavlink-camera2` branch take the gimbal back instead, which pauses the sweep; with those, use a channel that
+has no mount option.
 
 The status file used by Survey reports `"mode":2` with `"pattern":8` and a `state` of *radar sweeping left* or
 *radar sweeping right*. `sitl/test_radar.py` exercises the pattern against the MT11 simulator.
