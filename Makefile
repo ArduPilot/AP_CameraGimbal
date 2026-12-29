@@ -315,6 +315,7 @@ clean:
 	$(MAKE) -C web clean
 	rm -f '$(MT11_PACKAGE_OUT)' '$(A8_PACKAGE_OUT)' '$(A8_PACKAGE_OUT).sha256'
 	rm -rf $(SITL_BUILD) $(A8_SITL_BUILD) $(ZR10_SITL_BUILD) $(Z1MINI_SITL_BUILD)
+	rm -rf build/c11/stubs build/c11/c11-unpack
 
 # ZR10 application bundle: SD-based installation, no partition image.
 ARMV7_UCLIBC_PREFIX := $(CURDIR)/build/zr10-deps/armv7-eabihf--uclibc--stable-2018.11-1/bin/arm-linux-
@@ -518,7 +519,8 @@ _sitl-test-c11: _sitl-c11
 # flash image in update.zip: tools/fetch_c11_vendor.py downloads and checks SkyDroid's 0.3.8 update unless
 # C11_APPFS points at a copy (the 0.3.6 appfs also works).
 C11_CROSS_COMPILE ?= arm-linux-
-C11_LIBDIR := $(CURDIR)/build/c11/stubs
+# The stubs are written here, so it must never be a directory holding the real libraries.
+override C11_LIBDIR := $(CURDIR)/build/c11/stubs
 C11_APPFS ?= build/c11/vendor/appfs.jffs2.nor.bin.raw
 C11_VERSION ?= $(if $(MT11_VERSION),$(MT11_VERSION),dev)_$(MT11_GIT_HASH)
 C11_PACKAGE_OUT ?= build/c11/$(C11_VERSION)/update.zip
@@ -531,9 +533,14 @@ c11-toolchain-check:
 c11-package: c11-toolchain-check _generated $(C11_APPFS) build/c11/c11-unpack $(C11_LIBDIR)/libhdal.so $(C11_LIBDIR)/libvendor_isp.so
 	$(MAKE) -C camera_app CAMERA_BACKEND=c11 CROSS_COMPILE="$(C11_CROSS_COMPILE)" C11_LIBDIR="$(C11_LIBDIR)" all
 	$(C11_CROSS_COMPILE)strip -o build/c11/camera-app camera_app/build/c11/camera-app
-	@! $(C11_CROSS_COMPILE)readelf -d build/c11/camera-app | grep -E 'NEEDED.*(libpthread|libdl)\.so' \
-		|| { echo 'camera-app needs libpthread/libdl: C11_CROSS_COMPILE is not the glibc 2.35 toolchain; correct it, then run make clean' >&2; exit 1; }
 	$(MAKE) -C web CAMERA_BACKEND=c11 C11_CROSS_COMPILE=$(C11_CROSS_COMPILE) c11-web
+	@for binary in build/c11/camera-app web/c11-web build/c11/c11-unpack; do \
+		needs=$$($(C11_CROSS_COMPILE)readelf -dV $$binary) || { echo "cannot check $$binary with $(C11_CROSS_COMPILE)readelf" >&2; exit 1; }; \
+		glibc=$$(echo "$$needs" | sed -n 's/.*GLIBC_2\.\([0-9]*\).*/\1/p' | sort -n | tail -n 1); \
+		if echo "$$needs" | grep -E 'NEEDED.*(libpthread|libdl)\.so' || [ "$${glibc:-0}" -gt 35 ]; then \
+			echo "$$binary needs libpthread/libdl or glibc 2.$$glibc: C11_CROSS_COMPILE is not the glibc 2.35 toolchain; correct it, then run make clean" >&2; exit 1; \
+		fi; \
+	done
 	python3 tools/build_c11_package.py '$(C11_VERSION)' --camera-app build/c11/camera-app --appfs '$(C11_APPFS)' --output '$(C11_PACKAGE_OUT)'
 
 build/c11/vendor/appfs.jffs2.nor.bin.raw: | c11-toolchain-check
