@@ -55,6 +55,7 @@ public:
     {
         if (value > 11 || value == 1) { errno = EINVAL; return -1; }
         std::lock_guard<std::mutex> guard(lock);
+        gave_up = -1; // an older failure no longer matters
         if (wanted == value) return 0; // already being tried
         wanted = value;
         failures = 0;
@@ -62,7 +63,7 @@ public:
         start();
         return 0;
     }
-    // True once for each choice given up on.
+    // True once if the latest choice was given up on.
     bool failed(uint8_t *value)
     {
         std::lock_guard<std::mutex> guard(lock);
@@ -114,6 +115,7 @@ private:
             const int error = errno;
             guard.lock();
             known = result;
+            if (known == gave_up) gave_up = -1; // the module took it after all
             if (value < 0 || value != wanted || stopping) continue;
             if (result < 0 && ++failures < max_tries) {
                 retry_at = now_ms() + retry_ms;

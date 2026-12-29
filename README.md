@@ -143,7 +143,7 @@ applies live to the stream, recordings and photos, from the web parameters or
 MAVLink (`THERMAL_PALETTE`, or `CAM_PALETTE` in the camera definition). The
 default is white hot; the stock firmware's is black hot. A change is accepted
 before the module takes it; if the module still refuses after several tries, a
-MAVLink status text says so, and sending the same value tries again.
+MAVLink status text says so, and sending or saving the same value tries again.
 
 The C13 uses the stock Ethernet bridge `br0`. In **Parameters → Network**, set
 the primary address, optional secondary address and gateway as on the MT11.

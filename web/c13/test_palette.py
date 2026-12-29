@@ -168,6 +168,19 @@ class PaletteTest(unittest.TestCase):
         self.assertEqual(len(times), 4)
         self.assertTrue(all(b - a >= 95e6 for a, b in zip(times, times[1:])), times)
 
+    def test_older_failure_is_dropped(self):
+        """A failure is not reported once there is a new choice, or the module took it after all."""
+        self.module.write_text("4")
+        failed = "C13 thermal palette 3 could not be set: Input/output error"
+        self.assertEqual(self.run_app("3", "sleep", "4", "failed", FAKE_IGNORE="1"),
+                         ["ok", failed, "ok", "no failure"])
+        calls = self.dir / "late_calls"
+        late = self.script("late", f'echo >> {calls}\n[ $(wc -l < {calls}) -gt 5 ] || exit 1\n'
+                                   f'exec {self.helper} "$@"\n')
+        self.module.write_text("3")
+        self.assertEqual(self.run_app("3", "sleep", "read", "failed", helper=late),
+                         ["ok", failed, "3", "no failure"])
+
     def test_select_again_after_outside_change(self):
         """Selecting the palette already shown still reaches the module."""
         calls = self.dir / "calls"
