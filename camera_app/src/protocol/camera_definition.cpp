@@ -160,6 +160,10 @@ static const struct ca_camera_parameter parameters[] = {
 #endif
 #if CA_HAVE_RADAR
     CONFIG("RADAR_RATE", "Radar yaw rate (deg/s, 0 = gimbal maximum)"),
+    CONFIG("RADAR_PITCH", "Radar pitch (deg, 0 = horizon, negative down)"),
+    CONFIG("RADAR_PITCH_SRC", "Radar pitch at the start"),
+    CONFIG("RADAR_PITCH_CH", "Radar pitch RC channel (0 = none)"),
+    CONFIG("RADAR_PITCH_RT", "Radar pitch RC rate (deg/s at full stick)"),
     CONFIG("SURV_AUTOSTART", "Start survey when armed"),
 #endif /* CA_HAVE_RADAR */
 #if APCAM_HAVE_RAW_THERMAL

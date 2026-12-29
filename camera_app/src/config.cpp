@@ -76,6 +76,10 @@ void ca_config_defaults(struct ca_config *config)
     config->survey.min_speed = 5;
     config->survey.turn_deg = 15;
     config->survey.radar_rate = 0;
+    config->survey.radar_pitch = 0;
+    config->survey.radar_pitch_ch = 0;
+    config->survey.radar_pitch_rate = 20;
+    config->survey.radar_pitch_source = CA_RADAR_PITCH_SET;
     config->survey.autostart = false;
     config->survey.aim = CA_SURVEY_AIM_ROWS;
     config->detect.gap = 32;

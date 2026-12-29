@@ -270,6 +270,7 @@ static bool survey_acquiring(ca_mavlink_server *,float,float,const ca_gimbal_att
 static uint8_t set_camera_mode(ca_mavlink_server *, unsigned);
 static bool survey_ready(ca_mavlink_server *);
 static void survey_pause(ca_mavlink_server *, const char *);
+static void radar_pitch_changed(ca_mavlink_server *, const ca_survey_config &);
 static void survey_arming(ca_mavlink_server *, bool, bool);
 static void survey_message(ca_mavlink_server *,const mavlink_message_t *);
 static uint8_t survey_capture_start(ca_mavlink_server *, int32_t, float);
@@ -1597,6 +1598,8 @@ static void request_telemetry_intervals(struct ca_mavlink_server *server,
     for (const auto &message : messages) {
         (void)request_interval(server, route, message.id, message.interval_us);
     }
+    if (server->settings.survey.radar_pitch_ch)
+        (void)request_interval(server, route, MAVLINK_MSG_ID_RC_CHANNELS, 100000U);
 }
 
 static void stop_tracking_rate(struct ca_mavlink_server *server)
@@ -2681,7 +2684,7 @@ static bool live_config_parameter(size_t index)
     return name && (!strncmp(name,"CAM_",4) ||
                     !strcmp(name,"RAW_STREAM_FPS") || !strcmp(name,"RAW_RECORD_FPS") ||
                     !strcmp(name,"LOG_DISARMED") || !strcmp(name,"REC_AUTOSTART") ||
-                    !strncmp(name,"CAL_",4) || !strncmp(name,"SURV_",5) || !strcmp(name,"RADAR_RATE") || !strcmp(name,"OSD_CROSS") || !strcmp(name,"OSD_RECORD") ||
+                    !strncmp(name,"CAL_",4) || !strncmp(name,"SURV_",5) || !strncmp(name,"RADAR_",6) || !strcmp(name,"OSD_CROSS") || !strcmp(name,"OSD_RECORD") ||
                     !strcmp(name,"MAV_POS_TARGET") || !strcmp(name,"MAV_GMB_STATE") || !strcmp(name,"TRACK_METHOD") || !strcmp(name,"THERMAL_PALETTE") || !strcmp(name,"THERMAL_HFOV_CD") || !strcmp(name,"OSD_THERMAL_FOV") ||
                     !strncmp(name,"DET_",4));
 #else
@@ -2760,7 +2763,14 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
         if (value!=ca_config_param_get(&previous,i))
             ca_binlog_parameter(ca_config_param_name(i),value,true);
     }
-    if(memcmp(&next->survey,&previous.survey,sizeof(next->survey)) ||
+    // The radar pitch can be changed during a sweep.
+    ca_survey_config survey=next->survey;
+    survey.radar_pitch=previous.survey.radar_pitch;
+    survey.radar_pitch_source=previous.survey.radar_pitch_source;
+    survey.radar_pitch_ch=previous.survey.radar_pitch_ch;
+    survey.radar_pitch_rate=previous.survey.radar_pitch_rate;
+    radar_pitch_changed(server,next->survey);
+    if(memcmp(&survey,&previous.survey,sizeof(survey)) ||
        (!next->position_targeting && next->survey.pattern!=CA_SURVEY_RADAR) || pipeline)
         survey_pause(server,"survey paused: configuration changed");
     ca_calibration_reload(*next);

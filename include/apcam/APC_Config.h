@@ -197,6 +197,10 @@ private:
         {"rows", CA_SURVEY_AIM_ROWS}, {"ahead", CA_SURVEY_AIM_AHEAD},
     };
 
+    inline static constexpr ca_config_option radar_pitch_sources[] = {
+        {"set", CA_RADAR_PITCH_SET}, {"current", CA_RADAR_PITCH_CURRENT},
+    };
+
     inline static constexpr ca_config_option survey_lenses[] = {
 #if APCAM_HAVE_THERMAL || defined(CAMERA_APP_ZT30_DEV)
         {"thermal", 0},
@@ -265,6 +269,12 @@ private:
         {"survey", "min_speed", Kind::Uint, offsetof(ca_config, survey.min_speed), sizeof(unsigned), NULL, 0, 1, 30, "SURV_MIN_SPEED"},
         {"survey", "turn_deg", Kind::Uint, offsetof(ca_config, survey.turn_deg), sizeof(unsigned), NULL, 0, 5, 45, "SURV_TURN_DEG"},
         {"survey", "radar_rate", Kind::Uint, offsetof(ca_config, survey.radar_rate), sizeof(unsigned), NULL, 0, 0, 200, "RADAR_RATE"},
+        {"survey", "radar_pitch", Kind::Int, offsetof(ca_config, survey.radar_pitch), sizeof(int), NULL, 0,
+         int(APCAM_GIMBAL_PITCH_MIN), int(APCAM_GIMBAL_PITCH_MAX), "RADAR_PITCH"},
+        {"survey", "radar_pitch_source", Kind::Enum, offsetof(ca_config, survey.radar_pitch_source), sizeof(unsigned),
+         radar_pitch_sources, sizeof(radar_pitch_sources)/sizeof(radar_pitch_sources[0]), 0, 0, "RADAR_PITCH_SRC"},
+        {"survey", "radar_pitch_ch", Kind::Uint, offsetof(ca_config, survey.radar_pitch_ch), sizeof(unsigned), NULL, 0, 0, 18, "RADAR_PITCH_CH"},
+        {"survey", "radar_pitch_rate", Kind::Uint, offsetof(ca_config, survey.radar_pitch_rate), sizeof(unsigned), NULL, 0, 1, 90, "RADAR_PITCH_RT"},
         {"survey", "autostart", Kind::Bool, offsetof(ca_config, survey.autostart), sizeof(bool), NULL, 0, 0, 0, "SURV_AUTOSTART"},
 #if APCAM_HAVE_RAW_THERMAL
         {"detect", "enable", Kind::Bool, offsetof(ca_config, detect.enable), sizeof(bool), NULL, 0, 0, 0, "DET_ENABLE"},
