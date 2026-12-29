@@ -759,10 +759,20 @@ int APC_Media::set_thermal_palette(uint8_t palette)
       APC_LockGuard guard(_controls_lock);
       if (_want_palette>=0) _want_palette=palette;
       if (_confirming && !_palette_wait) _palette_wait=1;
-      _cached_palette=palette;
+      // The C13 sets it later and can refuse it, so there only a reading is cached.
+      if (APCAM_TARGET != APCAM_TARGET_C13) _cached_palette=palette;
       _controls_generation++;
   }
   return result; }
+bool APC_Media::thermal_palette_failed(uint8_t *palette)
+{
+    {
+        // The startup check may still get the module to take it.
+        APC_LockGuard guard(_controls_lock);
+        if (_confirming) return false;
+    }
+    return _backend && _backend->thermal_palette_failed(palette);
+}
 int APC_Media::set_inverted(bool inverted)
 {
     REQUIRE_IMPL;

@@ -1,15 +1,27 @@
 // The C13 has a palette but no gain, so the log's cache must not wait for a gain.
+// The cache holds what the module reported, and a failure waits for the startup check.
 #include "test_media_backend.h"
 #include "camera_app/binlog.h"
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <cstdio>
 #include <unistd.h>
 
+static std::atomic<int> module_palette{CA_PALETTE_IRONBOW}; // -1: does not answer
+
 class PaletteOnly final : public TestMediaBackend {
 public:
     int get_thermal_gain(uint8_t *) override { errno = ENOTSUP; return -1; }
-    int get_thermal_palette(uint8_t *value) override { *value = CA_PALETTE_IRONBOW; return 0; }
+    int get_thermal_palette(uint8_t *value) override 
+    {
+        const int palette = module_palette;
+        if (palette < 0) { errno = EAGAIN; return -1; }
+        *value = uint8_t(palette);
+        return 0;
+    }
+    int set_thermal_palette(uint8_t) override { return 0; }
+    bool thermal_palette_failed(uint8_t *value) override { *value = CA_PALETTE_RAINBOW; return true; }
 };
 std::unique_ptr<APC_Media_Backend> APC_Media_Backend::create(const ca_media_config &)
 { return std::unique_ptr<APC_Media_Backend>(new PaletteOnly); }
@@ -35,6 +47,19 @@ int main()
     }
     assert(read && palette == CA_PALETTE_IRONBOW);
     assert(!ca_media_cached_thermal_controls(media, &gain, nullptr));
+    for (unsigned i = 0; !ca_media_thermal_palette_failed(media, &palette); i++) {
+        assert(i < 100);
+        usleep(50000);
+    }
+    module_palette = -1;
+    assert(ca_media_set_thermal_palette(media, CA_PALETTE_RAINBOW) == 0);
+    assert(ca_media_cached_thermal_controls(media, nullptr, &palette) && palette == CA_PALETTE_IRONBOW);
     ca_media_close(media);
-    puts("PASS C13 palette is cached for the log without a gain");
+
+    // The module does not answer yet, so the startup check is still trying.
+    assert(ca_media_open(&media, &config) == 0);
+    usleep(3500000);
+    assert(!ca_media_thermal_palette_failed(media, &palette));
+    ca_media_close(media);
+    puts("PASS C13 palette cache holds readings, and a failure waits for the startup check");
 }

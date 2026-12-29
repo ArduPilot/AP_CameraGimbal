@@ -225,7 +225,7 @@ struct ca_mavlink_server {
     bool gimbal_information_announced;
     bool target_location_active;
     bool tracking_rate_active;
-    bool palette_failed; // the module did not take the last palette
+    bool palette_failed; // the module did not take the saved palette
     float tracking_error[2];
     float tracking_integral[2];
     float tracking_rate[2];
@@ -2666,7 +2666,7 @@ static void report_palette_failure(struct ca_mavlink_server *server)
 {
     uint8_t palette;
     if (!ca_media_thermal_palette_failed(server->media, &palette)) return;
-    server->palette_failed = true;
+    server->palette_failed = palette == server->settings.thermal_palette;
     char text[50];
     snprintf(text, sizeof(text), "Thermal palette not set: %s",
              ca_thermal_palette_name((enum ca_thermal_palette)palette));
@@ -2746,8 +2746,9 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
         }
 #endif
     }
-    // gain is handled as the palette is: set when the saved value changes
-    const bool new_palette = next->thermal_palette != previous.thermal_palette && APCAM_HAVE_THERMAL_PALETTE;
+    // Gain and palette are set when the saved value changes, or if the module refused the saved palette.
+    const bool new_palette = APCAM_HAVE_THERMAL_PALETTE &&
+        (next->thermal_palette != previous.thermal_palette || server->palette_failed);
     const bool palette_failed = new_palette && set_palette(server, next->thermal_palette) < 0;
     const bool set_gain = !palette_failed && next->thermal_gain != previous.thermal_gain && APCAM_HAVE_THERMAL_GAIN;
     if (palette_failed ||
@@ -2797,11 +2798,7 @@ static int apply_camera_config(struct ca_mavlink_server *server, size_t index, d
     const int id = ca_config_calibration_id_index(index);
     const bool had_id = id >= 0 && ca_config_param_get(&server->parameters, id) != 0;
     if (ca_config_param_assign(&next, index, value) < 0) return -1;
-    // The saved palette is sent to the module again only if the last change failed.
-    const bool retry_palette = server->palette_failed && next.thermal_palette == previous.thermal_palette &&
-        strcmp(ca_config_param_name(index), "THERMAL_PALETTE") == 0;
-    if (apply_runtime_config(server, &next) < 0 ||
-        (retry_palette && set_palette(server, next.thermal_palette) < 0)) {
+    if (apply_runtime_config(server, &next) < 0) {
         if (errno == EBUSY && was_recording && video_format_parameter(index)) {
             /* Match web saves: leave the active recording intact and let
              * reload_config apply the saved format after recording stops. */
@@ -3096,7 +3093,7 @@ static bool camera_parameter_get(struct ca_mavlink_server *server,
     case CA_CAMERA_SOURCE: *value = ca_media_thermal_main(server->media) ? 1 : 0; return true;
     case CA_CAMERA_PALETTE:
         /* Unread or changing, it still occupies an advertised index: reply with the
-         * last palette read or asked for, or the saved choice. */
+         * last palette read, or the saved choice. */
         *value = ca_media_get_thermal_palette(server->media, &thermal) == 0 ||
             ca_media_cached_thermal_controls(server->media, nullptr, &thermal) ?
             thermal : unsigned(server->settings.thermal_palette);

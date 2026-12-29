@@ -72,6 +72,17 @@ static void test_web_save()
     reload_config(&server, 1000);
     assert(sent_palette == CA_PALETTE_RAINBOW && server.settings.thermal_palette == CA_PALETTE_RAINBOW);
     assert(strstr(server.config_last_status, " applied"));
+    // Saved again after the module refused it, it is sent again, but only once.
+    refused_palette = CA_PALETTE_RAINBOW;
+    report_palette_failure(&server);
+    for (const int expected : {int(CA_PALETTE_RAINBOW), -1}) {
+        sent_palette = -1;
+        assert(ca_config_param_save(&desired, path, index, CA_PALETTE_RAINBOW) == 0);
+        server.config_seen = false;
+        server.config_check_ms = 0;
+        reload_config(&server, 1000);
+        assert(sent_palette == expected);
+    }
     unlink(server.config_status_path);
     unlink(path);
 }
@@ -98,6 +109,11 @@ static void test_failed_change()
     assert(!strcmp(last_message, "Thermal palette not set: ironbow"));
     assert(apply_camera_config(&server, index, CA_PALETTE_IRONBOW) == 0 && sent_palette == CA_PALETTE_IRONBOW);
     sent_palette = -1;
+    assert(apply_camera_config(&server, index, CA_PALETTE_IRONBOW) == 0 && sent_palette == -1);
+    // A refused live choice does not bring back the saved one.
+    refused_palette = CA_PALETTE_RAINBOW;
+    report_palette_failure(&server);
+    assert(!strcmp(last_message, "Thermal palette not set: rainbow"));
     assert(apply_camera_config(&server, index, CA_PALETTE_IRONBOW) == 0 && sent_palette == -1);
     unlink(path);
 }
