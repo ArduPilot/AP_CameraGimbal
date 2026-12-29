@@ -229,6 +229,54 @@ def run(binary):
                 time.sleep(.4)
                 assert attitude() == before, 'gimbal still moving after disarm'
 
+                # The pitch can be set, or follow the pilot's RC channel, without pausing the sweep.
+                def pitch_reached(target, rc=None):
+                    deadline = time.monotonic()+12
+                    while time.monotonic() < deadline:
+                        owner()
+                        if rc is not None:
+                            channels = [1500]*18
+                            channels[8] = rc
+                            fc.mav.rc_channels_send(1000, 18, *channels, 255)
+                        assert status()['state'].startswith('radar sweeping'), status()['state']
+                        pitch = attitude()[1]
+                        if abs(pitch-target) < 2:
+                            return
+                        time.sleep(.05)
+                    raise AssertionError(f'pitch {pitch}, expected {target}')
+
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                parameter('RADAR_PITCH', -20)
+                pitch_reached(-20)
+                # The stick moves the pitch; releasing it, or losing the signal, holds the pitch.
+                parameter('RADAR_PITCH_RT', 40)
+                parameter('RADAR_PITCH_CH', 9)
+                pitch_reached(-45, 1000)
+                pitch_reached(attitude()[1], 1500)
+                time.sleep(.2)
+                held = attitude()[1]
+                for rc in [1500]*20 + [0]*20:
+                    pitch_reached(held, rc)
+                pitch_reached(28, 2000)  # stops at the gimbal's limit
+                # The next sweep can keep the pitch the last one ended with.
+                parameter('RADAR_PITCH_CH', 0)
+                parameter('RADAR_PITCH', -25)
+                pitch_reached(-25)
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 0])
+                parameter('RADAR_PITCH_SRC', 1)
+                parameter('RADAR_PITCH', 0)
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                for _ in range(20):
+                    pitch_reached(-25)
+                parameter('RADAR_PITCH_SRC', 0)
+                pitch_reached(0)
+                link.mav.param_set_send(42, 100, b'RADAR_PITCH', 31, M.MAV_PARAM_TYPE_INT32)
+                assert receive(link, 'PARAM_VALUE', lambda m: m.param_id == 'RADAR_PITCH').param_value == 0
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 0])
+                state(lambda s: s['mode'] == 0)
+
                 # A survey started by hand keeps running on disarm, even after a paused one that arming started.
                 armed[0] = True
                 state(lambda s: s['state'].startswith('radar sweeping'))

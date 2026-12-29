@@ -60,6 +60,8 @@ class Definitions(unittest.TestCase):
         params = {p.get('name'): p for p in root.findall('parameters/parameter')}
         self.assertEqual([o.get('value') for o in params['CAM_MODE'].findall('options/option')], ['0', '1', '2'])
         self.assertIn('RADAR_RATE', params)
+        self.assertIn('RADAR_PITCH_CH', params)
+        self.assertEqual((params['RADAR_PITCH'].get('min'), params['RADAR_PITCH'].get('max')), ('-90', '10'))
         self.assertNotIn('SURV_LENS', params)
         self.assertEqual([o.get('value') for o in params['SURV_PATTERN'].findall('options/option')], ['0','1','2','3','4','5','6','7','8'])
 
