@@ -257,6 +257,16 @@ enum string_id {
     S_SURV_TURN_DEG_HELP,
     S_RADAR_RATE,
     S_RADAR_RATE_HELP,
+    S_RADAR_PITCH,
+    S_RADAR_PITCH_HELP,
+    S_RADAR_PITCH_SRC,
+    S_RADAR_PITCH_SRC_HELP,
+    S_RADAR_PITCH_SET,
+    S_RADAR_PITCH_CURRENT,
+    S_RADAR_PITCH_CH,
+    S_RADAR_PITCH_CH_HELP,
+    S_RADAR_PITCH_RT,
+    S_RADAR_PITCH_RT_HELP,
     S_SURV_AUTOSTART,
     S_SURV_AUTOSTART_HELP,
     S_PARAMS_DETECT,
@@ -1134,6 +1144,16 @@ static constexpr Translations translations = [] {
     result[S_SURV_TURN_DEG_HELP] = {"Start a new ground grid after course changes this far from the current leg.", "Start a new ground grid after course changes this far from the current leg.", "Start a new ground grid after course changes this far from the current leg."};
     result[S_RADAR_RATE] = {"Radar yaw rate (deg/s, 0 = gimbal maximum)", "Radar yaw rate (deg/s, 0 = gimbal maximum)", "Radar yaw rate (deg/s, 0 = gimbal maximum)"};
     result[S_RADAR_RATE_HELP] = {"Yaw rate of Radar mode, which sweeps the camera between its yaw limits. 0 uses the gimbal maximum; larger values are limited to it.", "Yaw rate of Radar mode, which sweeps the camera between its yaw limits. 0 uses the gimbal maximum; larger values are limited to it.", "Yaw rate of Radar mode, which sweeps the camera between its yaw limits. 0 uses the gimbal maximum; larger values are limited to it."};
+    result[S_RADAR_PITCH] = {"Radar pitch (deg, 0 = horizon, negative down)", "Radar pitch (deg, 0 = horizon, negative down)", "Radar pitch (deg, 0 = horizon, negative down)"};
+    result[S_RADAR_PITCH_HELP] = {"Pitch the radar pattern holds while it sweeps, within the gimbal's pitch limits. Can be changed during a sweep.", "Pitch the radar pattern holds while it sweeps, within the gimbal's pitch limits. Can be changed during a sweep.", "Pitch the radar pattern holds while it sweeps, within the gimbal's pitch limits. Can be changed during a sweep."};
+    result[S_RADAR_PITCH_SRC] = {"Radar pitch at the start", "Radar pitch at the start", "Radar pitch at the start"};
+    result[S_RADAR_PITCH_SRC_HELP] = {"Start at the Radar pitch above, or keep the pitch the gimbal has when the sweep starts.", "Start at the Radar pitch above, or keep the pitch the gimbal has when the sweep starts.", "Start at the Radar pitch above, or keep the pitch the gimbal has when the sweep starts."};
+    result[S_RADAR_PITCH_SET] = {"Radar pitch setting", "Radar pitch setting", "Radar pitch setting"};
+    result[S_RADAR_PITCH_CURRENT] = {"Current gimbal pitch", "Current gimbal pitch", "Current gimbal pitch"};
+    result[S_RADAR_PITCH_CH] = {"Radar pitch RC channel (0 = none)", "Radar pitch RC channel (0 = none)", "Radar pitch RC channel (0 = none)"};
+    result[S_RADAR_PITCH_CH_HELP] = {"RC channel of a self-centring stick that moves the pitch during a sweep. The pitch stays where it is when the stick is released.", "RC channel of a self-centring stick that moves the pitch during a sweep. The pitch stays where it is when the stick is released.", "RC channel of a self-centring stick that moves the pitch during a sweep. The pitch stays where it is when the stick is released."};
+    result[S_RADAR_PITCH_RT] = {"Radar pitch RC rate (deg/s at full stick)", "Radar pitch RC rate (deg/s at full stick)", "Radar pitch RC rate (deg/s at full stick)"};
+    result[S_RADAR_PITCH_RT_HELP] = {"How fast full stick moves the radar pitch.", "How fast full stick moves the radar pitch.", "How fast full stick moves the radar pitch."};
     result[S_SURV_AUTOSTART] = {"Start survey when armed", "Start survey when armed", "Start survey when armed"};
     result[S_SURV_AUTOSTART_HELP] = {"Start Survey, including the radar pattern, automatically when the vehicle arms, and stop it when the vehicle disarms. Needs the gimbal handed over by the flight controller, like Start survey. Applies on Save.", "Start Survey, including the radar pattern, automatically when the vehicle arms, and stop it when the vehicle disarms. Needs the gimbal handed over by the flight controller, like Start survey. Applies on Save.", "Start Survey, including the radar pattern, automatically when the vehicle arms, and stop it when the vehicle disarms. Needs the gimbal handed over by the flight controller, like Start survey. Applies on Save."};
     result[S_PARAMS_DETECT] = {"Detection", "检测", "検出"};

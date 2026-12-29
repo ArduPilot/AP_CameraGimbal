@@ -691,6 +691,12 @@ static const struct option survey_aims[] = {
     {"rows", S_SURV_AIM_ROWS}, {"ahead", S_SURV_AIM_AHEAD},
 };
 
+#if APCAM_HAVE_PHOTO
+static const struct option radar_pitch_sources[] = {
+    {"set", S_RADAR_PITCH_SET}, {"current", S_RADAR_PITCH_CURRENT},
+};
+#endif // APCAM_HAVE_PHOTO
+
 static const struct option survey_lenses[] = {
 #if WEB_HAVE_THERMAL || defined(CAMERA_APP_ZT30_DEV)
     {"thermal", S_SURV_THERMAL},
@@ -948,6 +954,12 @@ static const struct parameter replacement_parameters[] = {
     {"survey_turn_deg", "survey", "turn_deg", S_SURV_TURN_DEG, S_SURV_TURN_DEG_HELP, PARAM_INTEGER, 5, 45, 1, NULL, 0},
 #if APCAM_HAVE_PHOTO // no Survey mode to sweep in or start without it
     {"survey_radar_rate", "survey", "radar_rate", S_RADAR_RATE, S_RADAR_RATE_HELP, PARAM_INTEGER, 0, 200, 1, NULL, 0},
+    {"survey_radar_pitch", "survey", "radar_pitch", S_RADAR_PITCH, S_RADAR_PITCH_HELP,
+     PARAM_INTEGER, int(APCAM_GIMBAL_PITCH_MIN), int(APCAM_GIMBAL_PITCH_MAX), 1, NULL, 0},
+    {"survey_radar_pitch_source", "survey", "radar_pitch_source", S_RADAR_PITCH_SRC, S_RADAR_PITCH_SRC_HELP,
+     PARAM_ENUM, 0, 0, 0, radar_pitch_sources, sizeof(radar_pitch_sources)/sizeof(radar_pitch_sources[0])},
+    {"survey_radar_pitch_ch", "survey", "radar_pitch_ch", S_RADAR_PITCH_CH, S_RADAR_PITCH_CH_HELP, PARAM_INTEGER, 0, 18, 1, NULL, 0},
+    {"survey_radar_pitch_rate", "survey", "radar_pitch_rate", S_RADAR_PITCH_RT, S_RADAR_PITCH_RT_HELP, PARAM_INTEGER, 1, 90, 1, NULL, 0},
     {"survey_autostart", "survey", "autostart", S_SURV_AUTOSTART, S_SURV_AUTOSTART_HELP,
      PARAM_ENUM, 0, 0, 0, replacement_boolean_options, 2},
 #endif // APCAM_HAVE_PHOTO
@@ -1113,7 +1125,7 @@ static const char *replacement_defaults[] = {
 #endif
     "both", "rows", APCAM_HAVE_THERMAL ? "thermal" : "wide", "same", "50", "50", "50", "0", "1", "100", "1200", "200", "100", "100", "3000", "500", "25", "5", "15",
 #if APCAM_HAVE_PHOTO
-    "0", "false",
+    "0", "0", "set", "0", "20", "false",
 #endif // APCAM_HAVE_PHOTO
 #if APCAM_HAVE_RAW_THERMAL
     "false", "32", "capped", "5", "0", "3000", "20", "false",
