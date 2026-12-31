@@ -38,8 +38,10 @@ Radar stops, and the gimbal stops moving, when:
 - the ownership grant times out, or `[survey]` settings other than the radar pitch are saved (including changing the pattern),
 - the camera app closes.
 
-It does not need position targeting, terrain or flight-controller telemetry, and
+It does not need position targeting, terrain or position and attitude telemetry, but it does need the flight
+controller's `GIMBAL_MANAGER_STATUS`, and pauses after 3 s without it (*survey paused: ownership timeout*). It
 takes no survey images; it only moves the gimbal. An `IMAGE_START_CAPTURE` from the autopilot is an ordinary single capture, so camera triggers still work. The gimbal stops while a photo is taken, then the sweep resumes.
+It also stops while a recording is closed or a changed setting is saved.
 
 ## Rate and limits
 
@@ -49,7 +51,7 @@ takes no survey images; it only moves the gimbal. An `IMAGE_START_CAPTURE` from 
 | RADAR_PITCH | `[survey] radar_pitch` | 0 | Pitch in degrees from the horizon, negative down. Values outside the gimbal's pitch limits are refused |
 | RADAR_PITCH_SRC | `[survey] radar_pitch_source` | 0 (`set`) | Pitch at the start of a sweep: 0 `RADAR_PITCH`, 1 (`current`) the pitch the gimbal already has |
 | RADAR_PITCH_CH | `[survey] radar_pitch_ch` | 0 | RC channel (1–18) of a stick that moves the pitch during the sweep. 0 for none |
-| RADAR_PITCH_RT | `[survey] radar_pitch_rate` | 20 | Pitch rate in deg/s at full stick |
+| RADAR_PITCH_RT | `[survey] radar_pitch_rate` | 20 | Pitch rate in deg/s at full stick, limited to the gimbal maximum |
 
 The sweep also reverses if the yaw stops advancing for 1.5 s, because a real stop can sit short of the
 nominal limit (the C13's right side halts at about 86° of the nominal 90°). The sweep reverses before each yaw limit, by 3° or the distance travelled in 0.3 s if that is more (`APCAM_GIMBAL_YAW_MIN` / `APCAM_GIMBAL_YAW_MAX`
@@ -65,13 +67,14 @@ does not tilt when the aircraft pitches.
 
 - **A fixed pitch:** set `RADAR_PITCH`. It can be changed during a sweep without pausing it.
 - **The current pitch:** set `RADAR_PITCH_SRC` to 1, point the camera, then start the sweep. It is read when the camera
-  takes control of the gimbal, so with `SURV_AUTOSTART` it is the pitch on arming.
+  takes control of the gimbal, so with `SURV_AUTOSTART` it is the pitch at that moment, shortly after arming.
 - **The pilot's stick, during the sweep:** set `RADAR_PITCH_CH` to the RC channel of a self-centring stick. The pitch moves
   while the stick is held and stays where it is when released. Yaw keeps sweeping. This works with either start pitch.
 
-The camera reads the stick from the `RC_CHANNELS` message, which it asks the flight controller for. Above 1500 µs always
+The camera reads the stick from the `RC_CHANNELS` message, which it asks the flight controller for with `SYS_STATUS`. Above 1500 µs always
 tilts up; reverse the channel in the transmitter if needed, as `RCx_REVERSED` does not change this message. If the
-message stops or the channel has no signal, the pitch is held.
+messages stop, the channel has no signal, or `SYS_STATUS` reports the RC receiver as unhealthy (ArduPilot's RC failsafe),
+the pitch is held.
 
 The channel can be the one assigned to the mount pitch in ArduPilot (`RCx_OPTION` 213), as long as the flight
 controller leaves the camera in control when that stick moves, as ArduPilot master does. Builds of the

@@ -68,8 +68,8 @@ Choose **Survey pattern** before saving:
   distance, rounded to common ground rows (with `SURV_AIM=rows`). The forward
   distance is unused. With `SURV_AIM=rows`, successive sweeps revisit each ground
   row at all three pitch angles, as fore-only does ahead of the aircraft.
-- **Radar** (`8`, `radar`): sweeps the gimbal between its yaw limits with pitch level,
-  without a ground grid. See [Radar survey pattern](radar-mode.md).
+- **Radar** (`8`, `radar`): sweeps the gimbal between its yaw limits at the pitch
+  set by `RADAR_PITCH`, without a ground grid. See [Radar survey pattern](radar-mode.md).
 
 **Side distance** (`SURV_SIDE`, INI `side_pct`) sets how far out the left and
 right views look, as a percentage of AGL, for every pattern with side views. The
