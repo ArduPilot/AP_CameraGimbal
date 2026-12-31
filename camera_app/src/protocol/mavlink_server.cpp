@@ -272,6 +272,7 @@ static bool survey_ready(ca_mavlink_server *);
 static void survey_pause(ca_mavlink_server *, const char *);
 static void radar_pitch_changed(ca_mavlink_server *, const ca_survey_config &);
 static void survey_arming(ca_mavlink_server *, bool, bool);
+static void survey_stop_done(ca_mavlink_server *);
 static void survey_message(ca_mavlink_server *,const mavlink_message_t *);
 static uint8_t survey_capture_start(ca_mavlink_server *, int32_t, float);
 
@@ -1598,8 +1599,10 @@ static void request_telemetry_intervals(struct ca_mavlink_server *server,
     for (const auto &message : messages) {
         (void)request_interval(server, route, message.id, message.interval_us);
     }
-    if (server->settings.survey.radar_pitch_ch)
+    if (server->settings.survey.radar_pitch_ch) {
         (void)request_interval(server, route, MAVLINK_MSG_ID_RC_CHANNELS, 100000U);
+        (void)request_interval(server, route, MAVLINK_MSG_ID_SYS_STATUS, 500000U);
+    }
 }
 
 static void stop_tracking_rate(struct ca_mavlink_server *server)
@@ -2455,6 +2458,7 @@ void ca_mavlink_server_suspend_gimbal(struct ca_mavlink_server *server)
     /* Preserve the ROI for release, but discard its controller history. */
     if (!server || ca_mavlink_server_survey_owns_gimbal(server)) return;
     survey_pause(server,"survey paused: manual gimbal control");
+    survey_stop_done(server);
     ca_media_tracking_stop(server->media);
     stop_tracking_rate(server);
     server->last_target_location_ms=0;
@@ -2538,6 +2542,7 @@ static uint8_t handle_command_int(struct ca_mavlink_server *server,
             server->target_lon_e7 = lon_e7;
             server->target_alt_amsl_m = alt_amsl_m;
             server->target_location_active = true;
+            survey_stop_done(server);
             ca_media_tracking_stop(server->media);
             server->yaw_lock = true;
             result = MAV_RESULT_ACCEPTED;
@@ -2569,6 +2574,7 @@ static uint8_t handle_gimbal_set_attitude(struct ca_mavlink_server *server,
                         server->gimbal_component_id)) return 255;
     if (ca_mavlink_server_survey_owns_gimbal(server)) return MAV_RESULT_TEMPORARILY_REJECTED;
     if (server->manual_control && *server->manual_control) return MAV_RESULT_TEMPORARILY_REJECTED;
+    survey_stop_done(server);
     ca_media_tracking_stop(server->media);
     clear_target_location(server);
     if ((flags & (GIMBAL_DEVICE_FLAGS_RETRACT | GIMBAL_DEVICE_FLAGS_NEUTRAL)) !=
@@ -2811,6 +2817,7 @@ static int apply_camera_config(struct ca_mavlink_server *server, size_t index, d
             "Stop recording before changing video format" : "Camera could not apply parameter");
         return -1;
     }
+    (void)ca_mavlink_server_hold_radar(server); // the save can block
     if (ca_config_param_save(&server->parameters, server->config_path, index, value) < 0) {
         int saved_errno = errno;
         if (apply_runtime_config(server, &previous) < 0 ||
@@ -4226,6 +4233,11 @@ void ca_mavlink_server_close(struct ca_mavlink_server *server)
 {
     if (server == NULL) return;
     survey_pause(server,"survey stopped: shutting down");
+    // Nothing runs after this to retry a stop that failed.
+    for (int i = 0; server->survey && server->survey->stop_until && i < 5; i++) {
+        usleep(20000);
+        if (ca_backend_set_gimbal_rates(server->backend, 0, 0) == 0) survey_stop_done(server);
+    }
     stop_tracking_rate(server);
     ca_support_mavlink_close(server->support);
     for (unsigned i = 0; i < CA_MAVLINK_CLIENTS; i++) close_client(server, i);

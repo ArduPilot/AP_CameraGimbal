@@ -32,6 +32,8 @@ struct survey_runtime {
     uint64_t stop_until=0; // a stop that failed when the sweep ended is retried until then
     uint16_t radar_rc=0; // last valid pulse width on the pilot's pitch channel, us; 0 before the first
     uint64_t radar_rc_ms=0;
+    bool rc_lost=false;
+    uint64_t radar_stick_ms=0; // when the stick last moved the pitch
     float radar_pitch=NAN; // deg from the horizon held by this sweep; NAN before it starts
     int radar_dir=-1; // -1 yaws toward the minimum (left), +1 toward the maximum (right)
     uint64_t radar_ms=0;
@@ -123,6 +125,10 @@ static void survey_release(ca_mavlink_server *s)
     survey_claim(s,true);
 }
 
+// A newer gimbal command replaces a stop which is still being retried.
+static void survey_stop_done(ca_mavlink_server *s)
+{ if(s->survey) s->survey->stop_until=0; }
+
 static void survey_pause(ca_mavlink_server *s, const char *reason)
 {
     if(!s->survey || s->survey->paused) return;
@@ -178,8 +184,8 @@ static uint8_t set_camera_mode(ca_mavlink_server *s, unsigned mode)
             v.fov_warned=false; v.grid_hfov=0;
             v.claim_ms=0; v.manager_ms=0; v.straight_ms=0; v.rejected_ms=0; ++v.generation;
             v.remaining=-1; v.interval_ms=0; v.next_image_ms=0; v.state="waiting for gimbal ownership";
-            v.radar_dir=-1; v.radar_ms=0; v.radar_pitch=NAN; v.radar_ref_ms=0; v.radar_last_valid=false;
-            s->captures_remaining=0; s->capture_interval_s=0;
+            v.radar_dir=-1; v.radar_ms=0; v.radar_pitch=NAN; v.radar_stick_ms=0; v.radar_ref_ms=0; v.radar_last_valid=false;
+            if(!radar) { s->captures_remaining=0; s->capture_interval_s=0; }
         }
     } else { survey_pause(s,"survey stopped"); s->survey_autostarted=false; }
     s->camera_mode=mode;
@@ -233,6 +239,11 @@ static void survey_message(ca_mavlink_server *s, const mavlink_message_t *m)
             p.vn=s->vehicle_vn_m_s; p.ve=s->vehicle_ve_m_s;
             v.path.update(p,nav.target_bearing,nav.wp_dist,nav.xtrack_error,now);
         } else v.path={};
+    } else if(m->msgid==MAVLINK_MSG_ID_SYS_STATUS) {
+        // ArduPilot repeats the last RC_CHANNELS values after RC is lost.
+        mavlink_sys_status_t status; mavlink_msg_sys_status_decode(m,&status);
+        v.rc_lost=(status.onboard_control_sensors_present & ~status.onboard_control_sensors_health &
+                   MAV_SYS_STATUS_SENSOR_RC_RECEIVER)!=0;
     } else if(m->msgid==MAVLINK_MSG_ID_RC_CHANNELS && s->settings.survey.radar_pitch_ch) {
         mavlink_rc_channels_t rc; mavlink_msg_rc_channels_decode(m,&rc);
         const uint16_t channels[]={rc.chan1_raw,rc.chan2_raw,rc.chan3_raw,rc.chan4_raw,rc.chan5_raw,rc.chan6_raw,
@@ -240,7 +251,7 @@ static void survey_message(ca_mavlink_server *s, const mavlink_message_t *m)
             rc.chan14_raw,rc.chan15_raw,rc.chan16_raw,rc.chan17_raw,rc.chan18_raw};
         const uint16_t value=channels[s->settings.survey.radar_pitch_ch-1];
         // Outside this range the channel is unused or has lost its signal.
-        if(value>=900 && value<=2100) { v.radar_rc=value; v.radar_rc_ms=now; }
+        v.radar_rc=value>=900 && value<=2100?value:0; v.radar_rc_ms=now;
     } else if(m->msgid==MAVLINK_MSG_ID_TERRAIN_REPORT) {
         mavlink_msg_terrain_report_decode(m,&v.terrain); v.terrain_ms=monotonic_ms();
     } else if(m->msgid==MAVLINK_MSG_ID_COMMAND_ACK) {
@@ -352,25 +363,53 @@ static void radar_pitch_changed(ca_mavlink_server *s,const ca_survey_config &nex
 {
     const auto &old=s->settings.survey;
     if(!s->survey) return;
-    if(next.radar_pitch!=old.radar_pitch || next.radar_pitch_source!=old.radar_pitch_source) s->survey->radar_pitch=NAN;
+    if(next.radar_pitch!=old.radar_pitch || next.radar_pitch_source!=old.radar_pitch_source) {
+        s->survey->radar_pitch=NAN;
+        s->survey->radar_stick_ms=0;
+    }
     if(next.radar_pitch_ch==old.radar_pitch_ch) return;
     s->survey->radar_rc=0;
-    s->last_telemetry_request_ms=0; // ask for RC_CHANNELS at the next heartbeat
+    s->last_telemetry_request_ms=0; // ask for the stick's messages at the next heartbeat
+    if(next.radar_pitch_ch || !s->have_flight_controller_route) return;
+    for(const uint32_t id : {MAVLINK_MSG_ID_RC_CHANNELS,MAVLINK_MSG_ID_SYS_STATUS})
+        (void)request_interval(s,&s->flight_controller_route,id,0); // back to the default rate
 }
 
-// Pitch to sweep at, deg from the horizon: the start pitch, then moved by the pilot's stick.
-static float radar_pitch(ca_mavlink_server *s,float gimbal_deg,uint64_t now,uint64_t elapsed_ms)
+// The pilot's stick, -1 to 1. 0 near its middle or without a recent reading.
+static float radar_stick(const ca_mavlink_server *s,uint64_t now)
+{
+    const auto &v=*s->survey;
+    if(!s->settings.survey.radar_pitch_ch || !v.radar_rc || v.rc_lost || now-v.radar_rc_ms>1000) return 0;
+    const float stick=bounded((v.radar_rc-1500)/500.0f,1);
+    return fabsf(stick)>0.1f ? stick : 0;
+}
+
+// Pitch rate in deg/s: the stick's while it is held, otherwise toward the pitch being held.
+static float radar_pitch_rate(ca_mavlink_server *s,float gimbal_deg,float limit,uint64_t now)
 {
     auto &v=*s->survey;
     const auto &cfg=s->settings.survey;
+    const float slowest=fminf(APCAM_GIMBAL_RATE_MAX,6.0f); // past the dead zone
+    const float stick=radar_stick(s,now);
+    if(stick!=0) {
+        v.radar_stick_ms=now;
+        if(stick>0 ? gimbal_deg>=APCAM_GIMBAL_PITCH_MAX-1 : gimbal_deg<=APCAM_GIMBAL_PITCH_MIN+1) return 0;
+        const float rate=fmaxf(slowest,fabsf(stick)*cfg.radar_pitch_rate);
+        return copysignf(fminf(rate,APCAM_GIMBAL_RATE_MAX),stick);
+    }
+    // The feedback lags. Hold where the gimbal comes to rest, or it would spring back.
+    if(v.radar_stick_ms) {
+        v.radar_pitch=gimbal_deg;
+        if(now-v.radar_stick_ms<300) return 0;
+        v.radar_stick_ms=0;
+    }
     if(!isfinite(v.radar_pitch))
         v.radar_pitch=cfg.radar_pitch_source==CA_RADAR_PITCH_CURRENT ? gimbal_deg : cfg.radar_pitch;
-    // A stick near its middle or without a recent reading holds the pitch.
-    const float stick=bounded((v.radar_rc-1500)/500.0f,1);
-    if(cfg.radar_pitch_ch && v.radar_rc && now-v.radar_rc_ms<=1000 && fabsf(stick)>0.1f)
-        v.radar_pitch+=stick*cfg.radar_pitch_rate*elapsed_ms*.001f;
     v.radar_pitch=fminf(APCAM_GIMBAL_PITCH_MAX,fmaxf(APCAM_GIMBAL_PITCH_MIN,v.radar_pitch));
-    return v.radar_pitch;
+    const float error=v.radar_pitch-gimbal_deg;
+    const float rate=bounded(2*error,limit);
+    // Inside the dead zone the pitch would settle a few degrees from where it was set.
+    return fabsf(error)>1.5f ? copysignf(fmaxf(fabsf(rate),fminf(limit,slowest)),error) : rate;
 }
 
 // Radar: sweep the yaw between its limits at a constant rate, holding a pitch relative to the
@@ -380,8 +419,7 @@ static void update_radar(ca_mavlink_server *s,uint64_t now)
     auto &v=*s->survey;
     if(v.radar_ms && now-v.radar_ms<50) return;
     // After a blocked loop (a photo) the gimbal was held, which is not a stall.
-    const uint64_t elapsed_ms=now-v.radar_ms>500?0:now-v.radar_ms;
-    if(!elapsed_ms) v.radar_ref_ms=0;
+    if(now-v.radar_ms>500) v.radar_ref_ms=0;
     v.radar_ms=now;
     ca_gimbal_attitude a;
     if(!ca_backend_gimbal_attitude(s->backend,&a) || now<a.timestamp_ms || now-a.timestamp_ms>500) {
@@ -415,11 +453,7 @@ static void update_radar(ca_mavlink_server *s,uint64_t now)
     else if(v.radar_dir>0 && (stalled || yaw>=APCAM_GIMBAL_YAW_MAX*radians-margin)) v.radar_dir=-1;
     else if(v.radar_dir<0 && (stalled || yaw<=APCAM_GIMBAL_YAW_MIN*radians+margin)) v.radar_dir=1;
     if(v.radar_dir!=previous_dir) { v.radar_ref=yaw; v.radar_ref_ms=now; }
-    const float pitch_error=radar_pitch(s,a.pitch_rad/radians,now,elapsed_ms)*radians-a.pitch_rad;
-    float pitch_rate=bounded(2*pitch_error,rate*radians);
-    // Past the dead zone too, or the pitch settles a few degrees from where it was set.
-    if(fabsf(pitch_error)>1.5f*radians)
-        pitch_rate=copysignf(fmaxf(fabsf(pitch_rate),fminf(rate,6.0f)*radians),pitch_error);
+    const float pitch_rate=radar_pitch_rate(s,a.pitch_rad/radians,rate,now)*radians;
     (void)ca_backend_set_gimbal_rates(s->backend,pitch_rate,v.radar_dir*rate*radians);
     v.state=v.radar_dir<0?"radar sweeping left":"radar sweeping right";
 }

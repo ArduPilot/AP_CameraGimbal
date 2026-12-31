@@ -136,9 +136,9 @@ static const struct ca_camera_parameter parameters[] = {
 #if APCAM_HAVE_PHOTO && (APCAM_HAVE_THERMAL || defined(CAMERA_APP_ZT30_DEV))
     CONFIG("SURV_LENS", "Survey camera"),
     CONFIG("SURV_PHOTO", "Survey still camera"),
-#endif
-#if CA_HAVE_RADAR
     CONFIG("SURV_PATTERN", "Survey pattern"),
+#elif CA_HAVE_RADAR
+    CONFIG("SURV_PATTERN", "Survey pattern (only radar on this camera)"),
 #endif
 #if APCAM_HAVE_PHOTO && (APCAM_HAVE_THERMAL || defined(CAMERA_APP_ZT30_DEV))
     CONFIG("SURV_AIM", "Survey aiming"),
