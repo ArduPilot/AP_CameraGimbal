@@ -2910,6 +2910,7 @@ static void reload_config(struct ca_mavlink_server *server, uint64_t now)
     }
     memcpy(next.timezone, desired.timezone, sizeof(next.timezone));
     next.network_capture = desired.network_capture;
+    next.landing = desired.landing;
     next.vpn = desired.vpn;
     memcpy(next.video1_uri, desired.video1_uri, sizeof(next.video1_uri));
     memcpy(next.video2_uri, desired.video2_uri, sizeof(next.video2_uri));
