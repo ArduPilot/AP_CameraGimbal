@@ -528,6 +528,11 @@ tests/test_gimbal_rate: tests/test_gimbal_rate.cpp include/camera_app/gimbal_rat
 	$(call progress,Linking $@)
 	$(HOST_CXX) -I../include -Iinclude -DAPCAM_TARGET=APCAM_TARGET_A8 $(APP_CXXFLAGS) -o $@ $< -lm
 
+.PHONY: c13-lidar-test
+c13-lidar-test: tests/test_c13_lidar tests/test_c13_lidar_backend
+	./tests/test_c13_lidar
+	./tests/test_c13_lidar_backend
+
 tests/test_c13_lidar: tests/test_c13_lidar.cpp include/camera_app/c13_lidar.h
 	$(call progress,Linking $@)
 	$(HOST_CXX) -Iinclude $(APP_CXXFLAGS) -o $@ $<

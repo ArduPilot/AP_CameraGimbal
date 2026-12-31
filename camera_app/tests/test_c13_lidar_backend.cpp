@@ -22,6 +22,7 @@
 static uint64_t clock_ms = 10000;
 static uint32_t registers[16384]; // both pins' registers start a page, so index 0 is the last level written
 static bool registers_fail;
+static int register_failures; // this many more opens fail
 static int uart_opens;
 static std::string uart_path;
 enum { READ_REAL, READ_ERROR, READ_HANGUP };
@@ -35,7 +36,7 @@ static int test_clock(clockid_t, timespec *t)
 static int test_open(const char *path, int flags)
 {
     if (!strcmp(path, "/dev/mem")) {
-        if (registers_fail) { errno = EPERM; return -1; }
+        if (registers_fail || (register_failures && register_failures--)) { errno = EPERM; return -1; }
         return open("/dev/null", O_RDWR);
     }
     if (uart_path == path) uart_opens++;
@@ -46,12 +47,19 @@ static ssize_t test_read(int fd, void *data, size_t size)
     if (read_mode == READ_ERROR) { errno = EIO; return -1; }
     return read_mode == READ_HANGUP ? 0 : read(fd, data, size);
 }
+static bool write_fails;
+static ssize_t test_write(int fd, const void *data, size_t size)
+{
+    if (write_fails) { errno = EIO; return -1; }
+    return write(fd, data, size);
+}
 static void *test_mmap(void *, size_t, int, int, int, off_t) { return registers; }
 static int test_munmap(void *, size_t) { return 0; }
 
 #define clock_gettime test_clock
 #define open test_open
 #define read test_read
+#define write test_write
 #define mmap test_mmap
 #define munmap test_munmap
 #define usleep(us) ((void)(us))
@@ -59,6 +67,7 @@ static int test_munmap(void *, size_t) { return 0; }
 #undef clock_gettime
 #undef open
 #undef read
+#undef write
 #undef mmap
 #undef munmap
 #undef usleep
@@ -168,10 +177,27 @@ static void test_off_retried()
     assert(!ca_backend_set_lidar(laser.backend, false) && registers[0] == power_off);
 }
 
+static void test_failed_request_reopens()
+{
+    Laser laser;
+    write_fails = true;
+    assert(ca_backend_request_lidar(laser.backend) < 0);
+    write_fails = false;
+    laser.run(1200);
+    assert(uart_opens == 2 && !ca_backend_request_lidar(laser.backend));
+}
+
+// The destructor closes the backend and checks that the laser is off.
+static void test_close_tries_again()
+{
+    Laser laser;
+    register_failures = 2;
+}
+
 int main(int argc, char **argv)
 {
     void (*const tests[])() = {test_range, test_cut_short, test_hangup_reopens, test_off_while_uart_fails,
-                               test_off_retried};
+                               test_off_retried, test_failed_request_reopens, test_close_tries_again};
     const int only = argc > 1 ? atoi(argv[1]) : -1;
     for (int i = 0; i < int(sizeof(tests) / sizeof(tests[0])); i++) if (only < 0 || only == i) tests[i]();
     puts("PASS C13 laser power, UART recovery and replies");
