@@ -129,7 +129,9 @@ int main(void)
 #elif APCAM_TARGET == APCAM_TARGET_C13
     near(ca_lens1_hfov(1), 77.4f);
     assert(camera.has_zoom() && !camera.lens(0)->has_optical_zoom() && camera.num_streams() == 2);
-    near(camera.lens(0)->digital_zoom_max(), 6.15f);
+    near(camera.lens(0)->digital_zoom_max(), 6.1538f);
+    static_assert(APCAM_ZOOM_IN_STEPS, "MAVLink zoom works from the request, not the step it gave");
+    assert(C13Zoom{C13Zoom::max_step}.ratio() <= APCAM_ZOOM_MAX);
     // The stock crop table: 1x, preset 4 (1280 x 720) and the last step.
     assert(C13Zoom::from_ratio(1).step == 0 && C13Zoom::from_ratio(1).width() == 2880);
     assert(C13Zoom::from_ratio(APCAM_ZOOM_MAX).step == C13Zoom::max_step);

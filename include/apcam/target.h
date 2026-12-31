@@ -200,6 +200,9 @@
 #ifndef APCAM_DEFAULT_RGB_LENS
 #define APCAM_DEFAULT_RGB_LENS 0
 #endif
+#ifndef APCAM_ZOOM_IN_STEPS
+#define APCAM_ZOOM_IN_STEPS 0 // 1: the zoom is a crop with fixed steps, so it differs from the request
+#endif
 #ifndef APCAM_LENS1_DIGITAL_ZOOM_MAX
 #define APCAM_LENS1_DIGITAL_ZOOM_MAX (!APCAM_HAVE_ZOOM || (APCAM_HAVE_OPTICAL_ZOOM && APCAM_NUM_LENSES == 1) ? 1.0f : APCAM_ZOOM_MAX)
 #endif

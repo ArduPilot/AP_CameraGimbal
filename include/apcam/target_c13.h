@@ -64,7 +64,8 @@
 #define APCAM_LENS2_WIDTH 640
 #define APCAM_LENS2_HEIGHT 512
 #define APCAM_LENS2_OPTICAL_ZOOM_MAX 1
-#define APCAM_ZOOM_MAX 6.15f // stock crop step 67: 2880 / 468
+#define APCAM_ZOOM_MAX (2880.0f / 468) // stock's last crop step
+#define APCAM_ZOOM_IN_STEPS 1
 #define APCAM_FRAME_RATE 30
 #define APCAM_THERMAL_FRAME_RATE 30
 #define APCAM_THERMAL_STREAM_WIDTH 640

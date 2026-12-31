@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -78,6 +79,14 @@ def main():
                 wire.settimeout(.5)
                 stable = [wire.recv(100) for _ in range(5)]
                 assert all(p == stable[0] for p in stable), 'stale vehicle telemetry left a rate active'
+                # The encoder keeps its frame rate until a restart, and the reply says so.
+                link.mav.param_ext_set_send(42, 100, b'VIDEO_MAIN_FPS',
+                    struct.pack('<i', 15).ljust(128, b'\0'), M.MAV_PARAM_EXT_TYPE_INT32)
+                status = None
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and not (status and 'restart' in status.text):
+                    status = link.recv_match(type='STATUSTEXT', blocking=True, timeout=.5) or status
+                assert status and 'restart required' in status.text, status
                 print('PASS CADDX no startup motion, first-ROI acquisition, moving Rate tracking and stale-data stop')
             except Exception:
                 log.flush(); print((root/'camera.log').read_text()); raise

@@ -38,6 +38,8 @@ public:
     virtual void cancel_zoom() {}
     virtual float hfov(bool thermal) const = 0;
     virtual unsigned frame_rate(bool thermal) const = 0;
+    // The RGB photo size, on targets where the capture driver sets it.
+    virtual bool photo_size(unsigned *, unsigned *) const { return false; }
     virtual int set_lens(enum ca_media_lens lens) = 0;
     virtual enum ca_media_lens lens() const = 0;
     virtual int set_thermal_main(bool thermal_main) = 0;

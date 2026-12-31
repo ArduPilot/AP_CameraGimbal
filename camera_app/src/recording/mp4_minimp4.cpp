@@ -371,6 +371,15 @@ static int flush_live_sample(ca_fmp4 *writer, unsigned duration)
     return 0;
 }
 
+// When the frame was captured if its producer says so, or now.
+static int frame_utc(const ca_optics *optics, timespec *utc)
+{
+    if (!optics || !optics->utc_us) return clock_gettime(CLOCK_REALTIME, utc);
+    utc->tv_sec = optics->utc_us / 1000000;
+    utc->tv_nsec = optics->utc_us % 1000000 * 1000;
+    return 0;
+}
+
 static int write_video_sample(mp4_h26x_writer_t *track, unsigned frame_duration,
                       const uint8_t *annex_b, size_t length, uint64_t pts90k,
                       char *json, size_t *json_length, const struct ca_optics *optics,
@@ -426,7 +435,7 @@ static int write_video_sample(mp4_h26x_writer_t *track, unsigned frame_duration,
         if (flush_live_sample(live, ticks) < 0) return -1;
         pts90k = live->next_pts90k;
     }
-    if (clock_gettime(CLOCK_REALTIME, &utc) < 0) return -1;
+    if (frame_utc(optics, &utc) < 0) return -1;
     *json_length = ca_video_metadata_json_optics(optics, &utc, pts90k,
                                                 json, CA_VIDEO_METADATA_JSON_MAX);
     size_t sei_length = ca_video_metadata_sei(codec, json, *json_length,
@@ -527,7 +536,7 @@ static int write_recording_frame(struct ca_mp4_file *writer, const uint8_t *anne
         ca_metadata metadata;
         timespec utc;
         ca_optics_metadata(optics,&metadata);
-        if(clock_gettime(CLOCK_REALTIME,&utc)<0) return -1;
+        if(frame_utc(optics,&utc)<0) return -1;
         std::vector<uint8_t> bytes;
         const auto collect=[](void *opaque,const void *data,size_t size) {
             auto &out=*static_cast<std::vector<uint8_t> *>(opaque);
