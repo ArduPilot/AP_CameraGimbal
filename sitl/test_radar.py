@@ -182,6 +182,15 @@ def run(binary):
                 assert rate_sent((0, 0), sent), 'gimbal still turning during a photo'
                 state(lambda s: s['state'].startswith('radar sweeping') and tap.rates[-1][0] != 0)
 
+                # Stopping a recording can block while its files are closed, so the gimbal stops first.
+                command(M.MAV_CMD_VIDEO_START_CAPTURE, [])
+                state(lambda s: tap.rates[-1][0] != 0)
+                time.sleep(.5)
+                sent = len(tap.rates)
+                command(M.MAV_CMD_VIDEO_STOP_CAPTURE, [])
+                assert rate_sent((0, 0), sent), 'gimbal still turning while a recording was closed'
+                state(lambda s: s['state'].startswith('radar sweeping') and tap.rates[-1][0] != 0)
+
                 # Another controller taking the gimbal stops the sweep.
                 owner(False)
                 state(lambda s: s['state'].startswith('survey paused: gimbal takeover'))
@@ -220,8 +229,17 @@ def run(binary):
                 state(lambda s: s['mode'] == 0)
                 armed[0] = False
                 state(lambda s: s['mode'] == 0)
+                # Photos already being taken at an interval carry on when arming starts the sweep.
+                command(M.MAV_CMD_IMAGE_START_CAPTURE, [0, 1, 0])
                 armed[0] = True
                 state(lambda s: s['mode'] == MODE_RADAR)
+                time.sleep(.3)
+                while link.recv_match(blocking=False):
+                    pass
+                link.mav.command_long_send(42, 100, M.MAV_CMD_REQUEST_MESSAGE, 0,
+                                           M.MAVLINK_MSG_ID_CAMERA_CAPTURE_STATUS, 0, 0, 0, 0, 0, 0)
+                assert receive(link, 'CAMERA_CAPTURE_STATUS').image_interval == 1, 'arming cancelled interval photos'
+                command(M.MAV_CMD_IMAGE_STOP_CAPTURE, [])
                 armed[0] = False
                 state(lambda s: s['mode'] == 0)
                 time.sleep(.3)
@@ -230,15 +248,19 @@ def run(binary):
                 assert attitude() == before, 'gimbal still moving after disarm'
 
                 # The pitch can be set, or follow the pilot's RC channel, without pausing the sweep.
+                def send_rc(rc):
+                    channels = [1500]*18
+                    channels[8] = rc
+                    fc.mav.rc_channels_send(1000, 18, *channels, 255)
+
                 def pitch_reached(target, rc=None):
                     deadline = time.monotonic()+12
                     while time.monotonic() < deadline:
                         owner()
                         if rc is not None:
-                            channels = [1500]*18
-                            channels[8] = rc
-                            fc.mav.rc_channels_send(1000, 18, *channels, 255)
-                        assert status()['state'].startswith('radar sweeping'), status()['state']
+                            send_rc(rc)
+                        # A slow save can make the gimbal feedback old for a moment.
+                        assert status()['state'].startswith(('radar sweeping', 'radar waiting for gimbal feedback')), status()['state']
                         pitch = attitude()[1]
                         if abs(pitch-target) < 2:
                             return
@@ -247,17 +269,52 @@ def run(binary):
 
                 command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
                 state(lambda s: s['state'].startswith('radar sweeping'))
+                sent = len(tap.rates)
                 parameter('RADAR_PITCH', -20)
+                assert (0, 0) in tap.rates[sent:], 'gimbal still turning while a setting was saved'
                 pitch_reached(-20)
                 # The stick moves the pitch; releasing it, or losing the signal, holds the pitch.
                 parameter('RADAR_PITCH_RT', 40)
                 parameter('RADAR_PITCH_CH', 9)
                 pitch_reached(-45, 1000)
-                pitch_reached(attitude()[1], 1500)
-                time.sleep(.2)
+                send_rc(1500)
+                time.sleep(.5)
                 held = attitude()[1]
+                assert abs(held+45) < 8, f'pitch went on to {held}'
                 for rc in [1500]*20 + [0]*20:
                     pitch_reached(held, rc)
+                # ArduPilot repeats the last pulse width when RC is lost, and says so in SYS_STATUS.
+                receiver = M.MAV_SYS_STATUS_SENSOR_RC_RECEIVER
+                deadline = time.monotonic()+1
+                while time.monotonic() < deadline:
+                    owner()
+                    fc.mav.sys_status_send(receiver, receiver, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                    send_rc(1000)
+                    time.sleep(.05)
+                assert abs(attitude()[1]-held) < 2, f'pitch moved from {held} to {attitude()[1]} with the RC link lost'
+                fc.mav.sys_status_send(receiver, receiver, receiver, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                # A slow sweep does not make the pitch lag the stick, and run on after its release.
+                parameter('RADAR_RATE', 6)
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])  # changing the rate paused it
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                deadline = time.monotonic()+1.5
+                while time.monotonic() < deadline:
+                    owner()
+                    send_rc(1000)
+                    time.sleep(.05)
+                send_rc(1500)
+                time.sleep(.1)
+                released = attitude()[1]
+                assert released < held-15, (held, released)
+                deadline = time.monotonic()+1.5
+                while time.monotonic() < deadline:
+                    owner()
+                    send_rc(1500)
+                    time.sleep(.05)
+                assert abs(attitude()[1]-released) < 4, f'pitch ran on from {released} to {attitude()[1]}'
+                parameter('RADAR_RATE', 0)
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
+                state(lambda s: s['state'].startswith('radar sweeping'))
                 pitch_reached(28, 2000)  # stops at the gimbal's limit
                 # The next sweep can keep the pitch the last one ended with.
                 parameter('RADAR_PITCH_CH', 0)
