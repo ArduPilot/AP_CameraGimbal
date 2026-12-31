@@ -614,6 +614,14 @@ int APC_CameraApp::run(int argc, char **argv)
         ca_log("cannot initialize MAVLink: %s", strerror(errno));
         return result;
     }
+#if !defined(CAMERA_APP_ZT30_DEV) && APCAM_TARGET != APCAM_TARGET_C13
+    ca_media_set_photo_prepare(_media,[](void *opaque) {
+        // A failed stop must not cost the photo.
+        if (ca_mavlink_server_hold_radar(static_cast<ca_mavlink_server*>(opaque)) < 0)
+            ca_log("radar stop before a photo failed: %s", strerror(errno));
+        return 0;
+    },_mavlink_server);
+#endif
     _manual.media = _media;
     if (ca_manual_control_open(&_manual,_backend,_mavlink_server)<0)
         ca_log("web manual control unavailable: %s",strerror(errno));
@@ -766,6 +774,9 @@ APC_CameraApp::~APC_CameraApp()
 #endif
     _network_capture.close();
     ca_manual_control_close(&_manual);
+#if !defined(CAMERA_APP_ZT30_DEV) && APCAM_TARGET != APCAM_TARGET_C13
+    ca_media_set_photo_prepare(_media, nullptr, nullptr);
+#endif
     ca_mavlink_server_close(_mavlink_server);
     ca_media_tracking_stop(_media);
 #if APCAM_HAVE_SIYI

@@ -55,6 +55,16 @@ class Definitions(unittest.TestCase):
         self.assertIn('VIDEO_SUB_CODEC', names)
         self.assertNotIn('VIDEO_SUB_RES', names)
 
+    def test_c13_radar_mode(self):
+        root = ET.parse(ROOT / 'build/camera-definitions/c13.xml')
+        params = {p.get('name'): p for p in root.findall('parameters/parameter')}
+        self.assertEqual([o.get('value') for o in params['CAM_MODE'].findall('options/option')], ['0', '1', '2'])
+        self.assertIn('RADAR_RATE', params)
+        self.assertIn('RADAR_PITCH_CH', params)
+        self.assertEqual((params['RADAR_PITCH'].get('min'), params['RADAR_PITCH'].get('max')), ('-90', '10'))
+        self.assertNotIn('SURV_LENS', params)
+        self.assertEqual([o.get('value') for o in params['SURV_PATTERN'].findall('options/option')], ['0','1','2','3','4','5','6','7','8'])
+
     def test_target_capabilities(self):
         for target in ('mt11', 'a8', 'zr10', 'zt30', 'z1mini'):
             with self.subTest(target=target):
@@ -63,16 +73,18 @@ class Definitions(unittest.TestCase):
                 self.assertEqual('CAM_MODE' in params, target != 'z1mini')
                 if 'CAM_MODE' in params:
                     options = params['CAM_MODE'].findall('options/option')
-                    self.assertEqual([o.get('value') for o in options], ['0', '1', '2'] if target in ('mt11', 'zt30') else ['0', '1'])
+                    self.assertEqual([o.get('value') for o in options], ['0', '1', '2'])
                 for name, first in (('SURV_LENS', 'thermal'), ('SURV_PHOTO', 'same')):
                     self.assertEqual(name in params, target in ('mt11', 'zt30'))
                     if name in params:
                         self.assertEqual([(o.get('name'), o.get('value')) for o in params[name].findall('options/option')],
                                          [(first, '0'), ('wide', '1')])
-                self.assertEqual('SURV_PATTERN' in params, target in ('mt11', 'zt30'))
+                self.assertEqual('RADAR_RATE' in params, target != 'z1mini')
+                self.assertEqual('SURV_AUTOSTART' in params, target != 'z1mini')
+                self.assertEqual('SURV_PATTERN' in params, target != 'z1mini')
                 if target == 'mt11':
                     self.assertEqual(params['SURV_PATTERN'].get('default'), '0')
-                    self.assertEqual([o.get('value') for o in params['SURV_PATTERN'].findall('options/option')], ['0','1','2','3','4','5','6','7'])
+                    self.assertEqual([o.get('value') for o in params['SURV_PATTERN'].findall('options/option')], ['0','1','2','3','4','5','6','7','8'])
                 self.assertIn('OSD_CROSS', params)
                 self.assertEqual('OSD_RECORD' in params, target != 'z1mini')
                 if 'OSD_RECORD' in params:
@@ -120,7 +132,7 @@ class Definitions(unittest.TestCase):
                                      ['CAM_LENS','CAM_ZOOM','CAM_OPT_ZOOM'])
                 for name, p in params.items():
                     boolean = name in {'OSD_CROSS', 'OSD_RECORD', 'OSD_THERMAL_FOV',
-                                       'LOG_DISARMED', 'MAV_POS_TARGET', 'MAV_GMB_STATE', 'DET_ENABLE', 'DET_LOG'}
+                                       'LOG_DISARMED', 'MAV_POS_TARGET', 'MAV_GMB_STATE', 'DET_ENABLE', 'DET_LOG', 'SURV_AUTOSTART'}
                     self.assertEqual(p.get('type'), 'bool' if boolean else
                                      'float' if name in ('CAM_ZOOM', 'CAM_OPT_ZOOM') else 'int32')
                     if boolean:

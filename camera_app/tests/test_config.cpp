@@ -163,7 +163,7 @@ int main(int argc, char **argv)
                   "ironbow") == 0);
     assert(strcmp(config.main_alias, "main.265") == 0 && config.sub_alias[0] == '\0');
 
-    assert(ca_config_param_count() == 84U);
+    assert(ca_config_param_count() == 90U);
     for (auto &lens : config.calibration) assert(lens.focal == 10000 && !lens.roll && !lens.id);
     int cal_id = ca_config_param_find("CAL_W_ID");
     assert(ca_config_param_save(&config,path,cal_id,2147483647)==0 && config.calibration[CA_CAL_WIDE].id==2147483647);
@@ -181,7 +181,7 @@ int main(int argc, char **argv)
     int survey_min, survey_max;
     assert(config.survey.pattern==CA_SURVEY_BOTH);
     int pattern=ca_config_param_find("SURV_PATTERN");
-    assert(ca_config_param_options(pattern,&survey_options,&survey_min,&survey_max)==8);
+    assert(ca_config_param_options(pattern,&survey_options,&survey_min,&survey_max)==9);
     assert(ca_config_param_save(&config,path,pattern,1)==0);
     assert(config.survey.pattern==CA_SURVEY_LEFT_RIGHT);
     assert(ca_config_param_save(&config,path,pattern,2)==0);
@@ -196,7 +196,9 @@ int main(int argc, char **argv)
     assert(config.survey.pattern==CA_SURVEY_STARBOARD);
     assert(ca_config_param_save(&config,path,pattern,7)==0);
     assert(config.survey.pattern==CA_SURVEY_AFT_ONLY);
-    assert(ca_config_param_save(&config,path,pattern,8)<0);
+    assert(ca_config_param_save(&config,path,pattern,8)==0);
+    assert(config.survey.pattern==CA_SURVEY_RADAR);
+    assert(ca_config_param_save(&config,path,pattern,9)<0);
     assert(ca_config_param_save(&config,path,pattern,0)==0);
     int survey_lens=ca_config_param_find("SURV_LENS");
     assert(ca_config_param_options(survey_lens,&survey_options,&survey_min,&survey_max)==2);

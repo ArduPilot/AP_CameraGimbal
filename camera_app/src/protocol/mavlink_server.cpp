@@ -220,6 +220,7 @@ struct ca_mavlink_server {
     float target_alt_amsl_m;
     bool have_vehicle_armed;
     bool vehicle_armed;
+    bool survey_autostarted; // Survey was started by arming, so disarming stops it
     bool have_vehicle_attitude;
     bool have_vehicle_position;
     bool gimbal_information_announced;
@@ -269,6 +270,9 @@ static bool survey_acquiring(ca_mavlink_server *,float,float,const ca_gimbal_att
 static uint8_t set_camera_mode(ca_mavlink_server *, unsigned);
 static bool survey_ready(ca_mavlink_server *);
 static void survey_pause(ca_mavlink_server *, const char *);
+static void radar_pitch_changed(ca_mavlink_server *, const ca_survey_config &);
+static void survey_arming(ca_mavlink_server *, bool, bool);
+static void survey_stop_done(ca_mavlink_server *);
 static void survey_message(ca_mavlink_server *,const mavlink_message_t *);
 static uint8_t survey_capture_start(ca_mavlink_server *, int32_t, float);
 
@@ -754,7 +758,7 @@ static void send_camera_information(struct ca_mavlink_server *server,
                  CAMERA_CAP_FLAGS_HAS_BASIC_ZOOM |
                  CAMERA_CAP_FLAGS_HAS_BASIC_FOCUS |
                  CAMERA_CAP_FLAGS_HAS_VIDEO_STREAM;
-    if(survey_ready(server)) info.flags |= CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE;
+    if(CA_HAVE_RADAR || survey_ready(server)) info.flags |= CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE;
 #ifdef CAMERA_APP_ZT30_RAM
     info.flags=CAMERA_CAP_FLAGS_HAS_VIDEO_STREAM;
 #endif
@@ -789,7 +793,7 @@ static void send_camera_information(struct ca_mavlink_server *server,
 #if APCAM_HAVE_THERMAL_RANGE
     info.flags |= CAMERA_CAP_FLAGS_HAS_THERMAL_RANGE;
 #endif
-    if(survey_ready(server))
+    if(CA_HAVE_RADAR || survey_ready(server))
         info.flags |= CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE;
     // Optional gimbal identity above is based on actual fresh MCU feedback.
 #endif
@@ -1595,6 +1599,10 @@ static void request_telemetry_intervals(struct ca_mavlink_server *server,
     for (const auto &message : messages) {
         (void)request_interval(server, route, message.id, message.interval_us);
     }
+    if (server->settings.survey.radar_pitch_ch) {
+        (void)request_interval(server, route, MAVLINK_MSG_ID_RC_CHANNELS, 100000U);
+        (void)request_interval(server, route, MAVLINK_MSG_ID_SYS_STATUS, 500000U);
+    }
 }
 
 static void stop_tracking_rate(struct ca_mavlink_server *server)
@@ -2070,7 +2078,8 @@ static uint8_t handle_camera_command(struct ca_mavlink_server *server,
         if (count < 0 || !isfinite(params[1]) || params[1] < 0.0f) {
             return MAV_RESULT_DENIED;
         }
-        if(server->camera_mode==CAMERA_MODE_IMAGE_SURVEY) {
+        // the radar pattern takes no survey images: a trigger is an ordinary capture
+        if(server->camera_mode==CAMERA_MODE_IMAGE_SURVEY && server->settings.survey.pattern!=CA_SURVEY_RADAR) {
             return survey_capture_start(server,count,params[1]);
         }
         server->next_image_index = index + 1;
@@ -2089,7 +2098,7 @@ static uint8_t handle_camera_command(struct ca_mavlink_server *server,
         return capture_one(server, index);
     }
     case MAV_CMD_IMAGE_STOP_CAPTURE:
-        survey_pause(server,"survey paused: capture stopped");
+        if(server->settings.survey.pattern!=CA_SURVEY_RADAR) survey_pause(server,"survey paused: capture stopped");
         server->captures_remaining = 0;
         server->capture_interval_s = 0.0f;
         broadcast_capture_status(server);
@@ -2449,6 +2458,7 @@ void ca_mavlink_server_suspend_gimbal(struct ca_mavlink_server *server)
     /* Preserve the ROI for release, but discard its controller history. */
     if (!server || ca_mavlink_server_survey_owns_gimbal(server)) return;
     survey_pause(server,"survey paused: manual gimbal control");
+    survey_stop_done(server);
     ca_media_tracking_stop(server->media);
     stop_tracking_rate(server);
     server->last_target_location_ms=0;
@@ -2532,6 +2542,7 @@ static uint8_t handle_command_int(struct ca_mavlink_server *server,
             server->target_lon_e7 = lon_e7;
             server->target_alt_amsl_m = alt_amsl_m;
             server->target_location_active = true;
+            survey_stop_done(server);
             ca_media_tracking_stop(server->media);
             server->yaw_lock = true;
             result = MAV_RESULT_ACCEPTED;
@@ -2563,6 +2574,7 @@ static uint8_t handle_gimbal_set_attitude(struct ca_mavlink_server *server,
                         server->gimbal_component_id)) return 255;
     if (ca_mavlink_server_survey_owns_gimbal(server)) return MAV_RESULT_TEMPORARILY_REJECTED;
     if (server->manual_control && *server->manual_control) return MAV_RESULT_TEMPORARILY_REJECTED;
+    survey_stop_done(server);
     ca_media_tracking_stop(server->media);
     clear_target_location(server);
     if ((flags & (GIMBAL_DEVICE_FLAGS_RETRACT | GIMBAL_DEVICE_FLAGS_NEUTRAL)) !=
@@ -2678,7 +2690,7 @@ static bool live_config_parameter(size_t index)
     return name && (!strncmp(name,"CAM_",4) ||
                     !strcmp(name,"RAW_STREAM_FPS") || !strcmp(name,"RAW_RECORD_FPS") ||
                     !strcmp(name,"LOG_DISARMED") || !strcmp(name,"REC_AUTOSTART") ||
-                    !strncmp(name,"CAL_",4) || !strncmp(name,"SURV_",5) || !strcmp(name,"OSD_CROSS") || !strcmp(name,"OSD_RECORD") ||
+                    !strncmp(name,"CAL_",4) || !strncmp(name,"SURV_",5) || !strncmp(name,"RADAR_",6) || !strcmp(name,"OSD_CROSS") || !strcmp(name,"OSD_RECORD") ||
                     !strcmp(name,"MAV_POS_TARGET") || !strcmp(name,"MAV_GMB_STATE") || !strcmp(name,"TRACK_METHOD") || !strcmp(name,"THERMAL_PALETTE") || !strcmp(name,"THERMAL_HFOV_CD") || !strcmp(name,"OSD_THERMAL_FOV") ||
                     !strncmp(name,"DET_",4));
 #else
@@ -2712,6 +2724,9 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
     /* A media reopen can take seconds. Do not leave a moving rate command
      * running while the event loop cannot service tracking or feedback. */
     if (pipeline && !was_recording) stop_tracking_rate(server);
+    // The radar sweep is a rate command too, and a failed reconfigure would leave it running.
+    // While recording, the change is refused at once and retried when the recording stops.
+    if (pipeline && !was_recording) survey_pause(server,"survey paused: configuration changed");
     if (ca_media_configure(server->media, next) < 0) return -1;
     bool record = was_recording;
     if (next->autorecord != previous.autorecord) {
@@ -2754,7 +2769,15 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
         if (value!=ca_config_param_get(&previous,i))
             ca_binlog_parameter(ca_config_param_name(i),value,true);
     }
-    if(memcmp(&next->survey,&previous.survey,sizeof(next->survey)) || !next->position_targeting || pipeline)
+    // The radar pitch can be changed during a sweep.
+    ca_survey_config survey=next->survey;
+    survey.radar_pitch=previous.survey.radar_pitch;
+    survey.radar_pitch_source=previous.survey.radar_pitch_source;
+    survey.radar_pitch_ch=previous.survey.radar_pitch_ch;
+    survey.radar_pitch_rate=previous.survey.radar_pitch_rate;
+    radar_pitch_changed(server,next->survey);
+    if(memcmp(&survey,&previous.survey,sizeof(survey)) ||
+       (!next->position_targeting && next->survey.pattern!=CA_SURVEY_RADAR) || pipeline)
         survey_pause(server,"survey paused: configuration changed");
     ca_calibration_reload(*next);
 #if APCAM_HAVE_SIYI
@@ -2794,6 +2817,7 @@ static int apply_camera_config(struct ca_mavlink_server *server, size_t index, d
             "Stop recording before changing video format" : "Camera could not apply parameter");
         return -1;
     }
+    (void)ca_mavlink_server_hold_radar(server); // the save can block
     if (ca_config_param_save(&server->parameters, server->config_path, index, value) < 0) {
         int saved_errno = errno;
         if (apply_runtime_config(server, &previous) < 0 ||
@@ -3426,6 +3450,7 @@ static void process_message(struct ca_mavlink_server *server,
         message->compid == MAV_COMP_ID_AUTOPILOT1) {
         bool armed = (mavlink_msg_heartbeat_get_base_mode(message) &
                       MAV_MODE_FLAG_SAFETY_ARMED) != 0U;
+        const bool was_armed = server->have_vehicle_armed && server->vehicle_armed;
         server->have_vehicle_armed = true;
         server->vehicle_armed = armed;
 #if APCAM_HAVE_UPLOAD
@@ -3440,6 +3465,8 @@ static void process_message(struct ca_mavlink_server *server,
             .source_system=message->sysid, .source_component=message->compid,
             .custom_mode=heartbeat.custom_mode, .type=heartbeat.type, .autopilot=heartbeat.autopilot,
             .base_mode=heartbeat.base_mode, .system_status=heartbeat.system_status, .version=heartbeat.mavlink_version);
+        // Before the recording: closing its files can block, which must not leave a sweep running.
+        survey_arming(server, was_armed, armed);
         /* Reconcile on each matching heartbeat, including the first heartbeat
          * after a restart while airborne. Link loss is not a disarm event. */
         if (server->settings.autorecord == CA_AUTORECORD_WHILE_ARMED &&
@@ -4205,6 +4232,12 @@ void ca_mavlink_server_periodic(struct ca_mavlink_server *server)
 void ca_mavlink_server_close(struct ca_mavlink_server *server)
 {
     if (server == NULL) return;
+    survey_pause(server,"survey stopped: shutting down");
+    // Nothing runs after this to retry a stop that failed.
+    for (int i = 0; server->survey && server->survey->stop_until && i < 5; i++) {
+        usleep(20000);
+        if (ca_backend_set_gimbal_rates(server->backend, 0, 0) == 0) survey_stop_done(server);
+    }
     stop_tracking_rate(server);
     ca_support_mavlink_close(server->support);
     for (unsigned i = 0; i < CA_MAVLINK_CLIENTS; i++) close_client(server, i);

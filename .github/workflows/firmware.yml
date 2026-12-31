@@ -129,6 +129,7 @@ jobs:
         run: |
           make -C camera_app survey-test survey-lifecycle-test mt11-record-tap-test metadata-history-test terrain-test
           python3 sitl/test_survey_controls.py
+          python3 sitl/test_radar.py
       - name: Test a thermal survey grid with wide stills
         run: |
           mavproxy=$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')

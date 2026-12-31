@@ -35,6 +35,8 @@ int ca_mavlink_server_handle(struct ca_mavlink_server *server);
 void ca_mavlink_server_suspend_gimbal(struct ca_mavlink_server *server);
 /* true while a survey holds the gimbal; external pointing is ignored then */
 bool ca_mavlink_server_survey_owns_gimbal(const struct ca_mavlink_server *server);
+/* Stop a radar sweep before a call that blocks the main loop; the next update resumes it. */
+int ca_mavlink_server_hold_radar(struct ca_mavlink_server *server);
 void ca_mavlink_server_feed_mcu(struct ca_mavlink_server *server,
                                 const uint8_t *data, size_t length);
 void ca_mavlink_server_periodic(struct ca_mavlink_server *server);

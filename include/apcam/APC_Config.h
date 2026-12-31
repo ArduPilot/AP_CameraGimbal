@@ -190,10 +190,15 @@ private:
         {"both", CA_SURVEY_BOTH}, {"left_right", CA_SURVEY_LEFT_RIGHT}, {"fore_aft", CA_SURVEY_FORE_AFT},
         {"fore_only", CA_SURVEY_FORE_ONLY}, {"fore_wide", CA_SURVEY_FORE_WIDE},
         {"port", CA_SURVEY_PORT}, {"starboard", CA_SURVEY_STARBOARD}, {"aft_only", CA_SURVEY_AFT_ONLY},
+        {"radar", CA_SURVEY_RADAR},
     };
 
     inline static constexpr ca_config_option survey_aims[] = {
         {"rows", CA_SURVEY_AIM_ROWS}, {"ahead", CA_SURVEY_AIM_AHEAD},
+    };
+
+    inline static constexpr ca_config_option radar_pitch_sources[] = {
+        {"set", CA_RADAR_PITCH_SET}, {"current", CA_RADAR_PITCH_CURRENT},
     };
 
     inline static constexpr ca_config_option survey_lenses[] = {
@@ -263,6 +268,14 @@ private:
         {"survey", "terrain_tol", Kind::Uint, offsetof(ca_config, survey.terrain_tol), sizeof(unsigned), NULL, 0, 1, 100, "SURV_TERR_TOL"},
         {"survey", "min_speed", Kind::Uint, offsetof(ca_config, survey.min_speed), sizeof(unsigned), NULL, 0, 1, 30, "SURV_MIN_SPEED"},
         {"survey", "turn_deg", Kind::Uint, offsetof(ca_config, survey.turn_deg), sizeof(unsigned), NULL, 0, 5, 45, "SURV_TURN_DEG"},
+        {"survey", "radar_rate", Kind::Uint, offsetof(ca_config, survey.radar_rate), sizeof(unsigned), NULL, 0, 0, 200, "RADAR_RATE"},
+        {"survey", "radar_pitch", Kind::Int, offsetof(ca_config, survey.radar_pitch), sizeof(int), NULL, 0,
+         int(APCAM_GIMBAL_PITCH_MIN), int(APCAM_GIMBAL_PITCH_MAX), "RADAR_PITCH"},
+        {"survey", "radar_pitch_source", Kind::Enum, offsetof(ca_config, survey.radar_pitch_source), sizeof(unsigned),
+         radar_pitch_sources, sizeof(radar_pitch_sources)/sizeof(radar_pitch_sources[0]), 0, 0, "RADAR_PITCH_SRC"},
+        {"survey", "radar_pitch_ch", Kind::Uint, offsetof(ca_config, survey.radar_pitch_ch), sizeof(unsigned), NULL, 0, 0, 18, "RADAR_PITCH_CH"},
+        {"survey", "radar_pitch_rate", Kind::Uint, offsetof(ca_config, survey.radar_pitch_rate), sizeof(unsigned), NULL, 0, 1, 90, "RADAR_PITCH_RT"},
+        {"survey", "autostart", Kind::Bool, offsetof(ca_config, survey.autostart), sizeof(bool), NULL, 0, 0, 0, "SURV_AUTOSTART"},
 #if APCAM_HAVE_RAW_THERMAL
         {"detect", "enable", Kind::Bool, offsetof(ca_config, detect.enable), sizeof(bool), NULL, 0, 0, 0, "DET_ENABLE"},
         {"detect", "gap", Kind::Uint, offsetof(ca_config, detect.gap), sizeof(unsigned), NULL, 0, 4, 200, "DET_GAP"},

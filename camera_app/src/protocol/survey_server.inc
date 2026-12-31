@@ -29,6 +29,16 @@ struct survey_runtime {
     bool paused=true, owned=false, grid_valid=false, target_valid=false, pending=false, acquired=false;
     mavlink_terrain_report_t terrain{};
     const char *state="idle";
+    uint64_t stop_until=0; // a stop that failed when the sweep ended is retried until then
+    uint16_t radar_rc=0; // last valid pulse width on the pilot's pitch channel, us; 0 before the first
+    uint64_t radar_rc_ms=0;
+    bool rc_lost=false;
+    uint64_t radar_stick_ms=0; // when the stick last moved the pitch
+    float radar_pitch=NAN; // deg from the horizon held by this sweep; NAN before it starts
+    int radar_dir=-1; // -1 yaws toward the minimum (left), +1 toward the maximum (right)
+    uint64_t radar_ms=0;
+    float radar_last=0; bool radar_last_valid=false;
+    float radar_ref=0; uint64_t radar_ref_ms=0; // yaw and time of the last progress, to notice a stop
 };
 
 // Calibrated field of view of a survey lens: the grid lens sets spacing, the
@@ -47,11 +57,29 @@ static bool survey_ready(ca_mavlink_server *s)
            ca_survey_valid_hfov(survey_optics(s,cfg.lens).hfov_deg);
 }
 
+// Radar is a survey pattern: Survey mode with the "radar" pattern sweeps the gimbal
+// instead of tracking ground points.
+static bool radar_selected(const ca_mavlink_server *s)
+{ return s->settings.survey.pattern==CA_SURVEY_RADAR; }
+
 static bool survey_running(const ca_mavlink_server *s)
-{ return s->survey && s->camera_mode==CAMERA_MODE_IMAGE_SURVEY && !s->survey->paused; }
+{ return s->survey && s->camera_mode==CAMERA_MODE_IMAGE_SURVEY && !s->survey->paused && !radar_selected(s); }
+
+static bool radar_running(const ca_mavlink_server *s)
+{ return s->survey && s->camera_mode==CAMERA_MODE_IMAGE_SURVEY && !s->survey->paused && radar_selected(s); }
+
+// Survey and radar both hold the gimbal manager's primary control.
+static bool gimbal_session(const ca_mavlink_server *s)
+{ return survey_running(s) || radar_running(s); }
 
 bool ca_mavlink_server_survey_owns_gimbal(const ca_mavlink_server *s)
-{ return s && survey_running(s) && s->survey->owned; }
+{ return s && gimbal_session(s) && s->survey->owned; }
+
+int ca_mavlink_server_hold_radar(ca_mavlink_server *s)
+{
+    if(!s || !radar_running(s) || !s->survey->owned) return 0;
+    return ca_backend_set_gimbal_rates(s->backend,0,0);
+}
 
 static bool survey_navigation_allowed(const survey_runtime &v,uint64_t now)
 {
@@ -88,12 +116,18 @@ static void survey_claim(ca_mavlink_server *s, bool release)
 static void survey_release(ca_mavlink_server *s)
 {
     auto &v=*s->survey;
+    const bool was_radar=v.owned && radar_selected(s) && s->camera_mode==CAMERA_MODE_IMAGE_SURVEY;
     v.owned=false; v.grid_valid=false; v.target_valid=false;
     v.claim_ms=0; v.straight_ms=0;
+    if(was_radar && ca_backend_set_gimbal_rates(s->backend,0,0)<0) v.stop_until=monotonic_ms()+1000;
     ca_media_survey_cancel(s->media);
     s->target_location_active=false; stop_tracking_rate(s);
     survey_claim(s,true);
 }
+
+// A newer gimbal command replaces a stop which is still being retried.
+static void survey_stop_done(ca_mavlink_server *s)
+{ if(s->survey) s->survey->stop_until=0; }
 
 static void survey_pause(ca_mavlink_server *s, const char *reason)
 {
@@ -113,22 +147,47 @@ static void survey_clear_external(ca_mavlink_server *s)
     (void)ca_backend_set_gimbal_rates(s->backend,0,0);
 }
 
+// Start Survey (or radar, by its pattern) when the vehicle arms, and stop what arming
+// started when it disarms. Only the arming edge acts, so a Stop survey or a mode change
+// made while armed is not undone by the next heartbeat.
+static void survey_arming(ca_mavlink_server *s, bool was_armed, bool armed)
+{
+    if(!s->survey) return;
+    if(armed && !was_armed && s->settings.survey.autostart && !gimbal_session(s)) {
+        // A paused session (takeover, config change) leaves the mode on Survey, so test running, not the mode.
+        const uint8_t result=set_camera_mode(s,CAMERA_MODE_IMAGE_SURVEY);
+        s->survey_autostarted=result==MAV_RESULT_ACCEPTED;
+        ca_log("survey autostart on arming: %s",s->survey_autostarted?"started":"refused");
+    } else if(!armed && was_armed && s->survey_autostarted) {
+        if(s->camera_mode==CAMERA_MODE_IMAGE_SURVEY) {
+            (void)set_camera_mode(s,APCAM_HAVE_PHOTO?0:1);
+            ca_log("survey stopped on disarm");
+        }
+        s->survey_autostarted=false;
+    }
+}
+
 static uint8_t set_camera_mode(ca_mavlink_server *s, unsigned mode)
 {
     if(mode>2 || (!APCAM_HAVE_PHOTO && mode!=1)) return MAV_RESULT_UNSUPPORTED;
     if(mode==2) {
+        const bool radar=radar_selected(s);
+        if(radar ? !CA_HAVE_RADAR : (!s->settings.position_targeting || !survey_ready(s)))
+            return MAV_RESULT_UNSUPPORTED;
         if(s->manual_control && *s->manual_control) return MAV_RESULT_TEMPORARILY_REJECTED;
-        if(!s->settings.position_targeting || !survey_ready(s)) return MAV_RESULT_UNSUPPORTED;
         auto &v=*s->survey;
-        if(!survey_running(s)) {
+        if(!survey_running(s) && !radar_running(s)) {
             survey_clear_external(s);
+            s->survey_autostarted=false; // survey_arming sets it after this returns
+            v.stop_until=0;
             v.paused=false; v.owned=false; v.grid_valid=false; v.target_valid=false;
             v.fov_warned=false; v.grid_hfov=0;
             v.claim_ms=0; v.manager_ms=0; v.straight_ms=0; v.rejected_ms=0; ++v.generation;
             v.remaining=-1; v.interval_ms=0; v.next_image_ms=0; v.state="waiting for gimbal ownership";
-            s->captures_remaining=0; s->capture_interval_s=0;
+            v.radar_dir=-1; v.radar_ms=0; v.radar_pitch=NAN; v.radar_stick_ms=0; v.radar_ref_ms=0; v.radar_last_valid=false;
+            if(!radar) { s->captures_remaining=0; s->capture_interval_s=0; }
         }
-    } else survey_pause(s,"survey stopped");
+    } else { survey_pause(s,"survey stopped"); s->survey_autostarted=false; }
     s->camera_mode=mode;
     send_camera_settings(s,nullptr);
     broadcast_capture_status(s);
@@ -180,11 +239,24 @@ static void survey_message(ca_mavlink_server *s, const mavlink_message_t *m)
             p.vn=s->vehicle_vn_m_s; p.ve=s->vehicle_ve_m_s;
             v.path.update(p,nav.target_bearing,nav.wp_dist,nav.xtrack_error,now);
         } else v.path={};
+    } else if(m->msgid==MAVLINK_MSG_ID_SYS_STATUS) {
+        // ArduPilot repeats the last RC_CHANNELS values after RC is lost.
+        mavlink_sys_status_t status; mavlink_msg_sys_status_decode(m,&status);
+        v.rc_lost=(status.onboard_control_sensors_present & ~status.onboard_control_sensors_health &
+                   MAV_SYS_STATUS_SENSOR_RC_RECEIVER)!=0;
+    } else if(m->msgid==MAVLINK_MSG_ID_RC_CHANNELS && s->settings.survey.radar_pitch_ch) {
+        mavlink_rc_channels_t rc; mavlink_msg_rc_channels_decode(m,&rc);
+        const uint16_t channels[]={rc.chan1_raw,rc.chan2_raw,rc.chan3_raw,rc.chan4_raw,rc.chan5_raw,rc.chan6_raw,
+            rc.chan7_raw,rc.chan8_raw,rc.chan9_raw,rc.chan10_raw,rc.chan11_raw,rc.chan12_raw,rc.chan13_raw,
+            rc.chan14_raw,rc.chan15_raw,rc.chan16_raw,rc.chan17_raw,rc.chan18_raw};
+        const uint16_t value=channels[s->settings.survey.radar_pitch_ch-1];
+        // Outside this range the channel is unused or has lost its signal.
+        v.radar_rc=value>=900 && value<=2100?value:0; v.radar_rc_ms=now;
     } else if(m->msgid==MAVLINK_MSG_ID_TERRAIN_REPORT) {
         mavlink_msg_terrain_report_decode(m,&v.terrain); v.terrain_ms=monotonic_ms();
     } else if(m->msgid==MAVLINK_MSG_ID_COMMAND_ACK) {
         mavlink_command_ack_t a; mavlink_msg_command_ack_decode(m,&a);
-        if(a.command!=MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE || !survey_running(s) ||
+        if(a.command!=MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE || !gimbal_session(s) ||
            a.target_system!=s->system_id || a.target_component!=s->gimbal_component_id) return;
         // ArduPilot denies a renewal once the pilot or GCS has taken control
         if(a.result==MAV_RESULT_DENIED) survey_pause(s,"survey paused: gimbal takeover");
@@ -193,8 +265,8 @@ static void survey_message(ca_mavlink_server *s, const mavlink_message_t *m)
         mavlink_gimbal_manager_status_t g; mavlink_msg_gimbal_manager_status_decode(m,&g);
         if(g.gimbal_device_id!=s->gimbal_component_id) return;
         bool ours=g.primary_control_sysid==s->system_id && g.primary_control_compid==s->gimbal_component_id;
-        if(survey_running(s) && v.owned && !ours) survey_pause(s,"survey paused: gimbal takeover");
-        if(ours && survey_running(s)) {
+        if(gimbal_session(s) && v.owned && !ours) survey_pause(s,"survey paused: gimbal takeover");
+        if(ours && gimbal_session(s)) {
             if(!v.owned) survey_clear_external(s);
             v.owned=true; v.manager_ms=monotonic_ms();
         }
@@ -287,6 +359,116 @@ static void survey_status_file(ca_mavlink_server *s,uint64_t now)
     if(fclose(f)==0) rename(tmp,path); else unlink(tmp);
 }
 
+static void radar_pitch_changed(ca_mavlink_server *s,const ca_survey_config &next)
+{
+    const auto &old=s->settings.survey;
+    if(!s->survey) return;
+    if(next.radar_pitch!=old.radar_pitch || next.radar_pitch_source!=old.radar_pitch_source) {
+        s->survey->radar_pitch=NAN;
+        s->survey->radar_stick_ms=0;
+    }
+    if(next.radar_pitch_ch==old.radar_pitch_ch) return;
+    s->survey->radar_rc=0;
+    s->last_telemetry_request_ms=0; // ask for the stick's messages at the next heartbeat
+    if(next.radar_pitch_ch || !s->have_flight_controller_route) return;
+    for(const uint32_t id : {MAVLINK_MSG_ID_RC_CHANNELS,MAVLINK_MSG_ID_SYS_STATUS})
+        (void)request_interval(s,&s->flight_controller_route,id,0); // back to the default rate
+}
+
+// The pilot's stick, -1 to 1. 0 near its middle or without a recent reading.
+static float radar_stick(const ca_mavlink_server *s,uint64_t now)
+{
+    const auto &v=*s->survey;
+    if(!s->settings.survey.radar_pitch_ch || !v.radar_rc || v.rc_lost || now-v.radar_rc_ms>1000) return 0;
+    const float stick=bounded((v.radar_rc-1500)/500.0f,1);
+    return fabsf(stick)>0.1f ? stick : 0;
+}
+
+// Pitch rate in deg/s: the stick's while it is held, otherwise toward the pitch being held.
+static float radar_pitch_rate(ca_mavlink_server *s,float gimbal_deg,float limit,uint64_t now)
+{
+    auto &v=*s->survey;
+    const auto &cfg=s->settings.survey;
+    const float slowest=fminf(APCAM_GIMBAL_RATE_MAX,6.0f); // past the dead zone
+    const float stick=radar_stick(s,now);
+    if(stick!=0) {
+        v.radar_stick_ms=now;
+        if(stick>0 ? gimbal_deg>=APCAM_GIMBAL_PITCH_MAX-1 : gimbal_deg<=APCAM_GIMBAL_PITCH_MIN+1) return 0;
+        const float rate=fmaxf(slowest,fabsf(stick)*cfg.radar_pitch_rate);
+        return copysignf(fminf(rate,APCAM_GIMBAL_RATE_MAX),stick);
+    }
+    // The feedback lags. Hold where the gimbal comes to rest, or it would spring back.
+    if(v.radar_stick_ms) {
+        v.radar_pitch=gimbal_deg;
+        if(now-v.radar_stick_ms<300) return 0;
+        v.radar_stick_ms=0;
+    }
+    if(!isfinite(v.radar_pitch))
+        v.radar_pitch=cfg.radar_pitch_source==CA_RADAR_PITCH_CURRENT ? gimbal_deg : cfg.radar_pitch;
+    v.radar_pitch=fminf(APCAM_GIMBAL_PITCH_MAX,fmaxf(APCAM_GIMBAL_PITCH_MIN,v.radar_pitch));
+    const float error=v.radar_pitch-gimbal_deg;
+    const float rate=bounded(2*error,limit);
+    // Inside the dead zone the pitch would settle a few degrees from where it was set.
+    return fabsf(error)>1.5f ? copysignf(fmaxf(fabsf(rate),fminf(limit,slowest)),error) : rate;
+}
+
+// Radar: sweep the yaw between its limits at a constant rate, holding a pitch relative to the
+// horizon (the pitch feedback is already stabilized). Yaw is relative to the vehicle.
+static void update_radar(ca_mavlink_server *s,uint64_t now)
+{
+    auto &v=*s->survey;
+    if(v.radar_ms && now-v.radar_ms<50) return;
+    // After a blocked loop (a photo) the gimbal was held, which is not a stall.
+    if(now-v.radar_ms>500) v.radar_ref_ms=0;
+    v.radar_ms=now;
+    ca_gimbal_attitude a;
+    if(!ca_backend_gimbal_attitude(s->backend,&a) || now<a.timestamp_ms || now-a.timestamp_ms>500) {
+        (void)ca_backend_set_gimbal_rates(s->backend,0,0);
+        v.state="radar waiting for gimbal feedback";
+        return;
+    }
+    const float radians=PI_F/180;
+    float rate=APCAM_GIMBAL_RATE_MAX;
+    if(s->settings.survey.radar_rate && s->settings.survey.radar_rate<rate) rate=s->settings.survey.radar_rate;
+    // Gimbals ignore rates inside their dead zone (the MT11 below 5 deg/s), so never ask for less.
+    rate=fmaxf(rate,fminf(APCAM_GIMBAL_RATE_MAX,6.0f));
+    // Reverse a little before the limit: the gimbal must still be able to
+    // move, and some backends taper their rate near the end of travel.
+    // Allow for the gimbal travelling during one feedback interval too: at 100 deg/s that
+    // is 10 degrees, which would otherwise carry a continuous-yaw gimbal over its rear seam.
+    const float margin=fmaxf(3.0f,rate*0.3f)*radians;
+    const float yaw=a.yaw_rad;
+    // The real stop can be short of the nominal limit (the C13's right side halts near
+    // 86 of 90 degrees), so also reverse when the yaw stops advancing.
+    if(!v.radar_ref_ms) { v.radar_ref=yaw; v.radar_ref_ms=now; }
+    const int previous_dir=v.radar_dir;
+    if(v.radar_dir*(yaw-v.radar_ref)>=1*radians) { v.radar_ref=yaw; v.radar_ref_ms=now; }
+    const bool stalled=now-v.radar_ref_ms>=1500;
+    // A continuous-yaw gimbal reports yaw wrapped at the rear seam. A jump of more than half
+    // a turn between samples is a crossing, not a reversal or a stall: keep the direction (it
+    // now leads back through the front) and restart the progress check from the new side.
+    const bool crossed=v.radar_last_valid && fabsf(yaw-v.radar_last)>PI_F;
+    v.radar_last=yaw; v.radar_last_valid=true;
+    if(crossed) { v.radar_ref=yaw; v.radar_ref_ms=now; }
+    else if(v.radar_dir>0 && (stalled || yaw>=APCAM_GIMBAL_YAW_MAX*radians-margin)) v.radar_dir=-1;
+    else if(v.radar_dir<0 && (stalled || yaw<=APCAM_GIMBAL_YAW_MIN*radians+margin)) v.radar_dir=1;
+    if(v.radar_dir!=previous_dir) { v.radar_ref=yaw; v.radar_ref_ms=now; }
+    const float pitch_rate=radar_pitch_rate(s,a.pitch_rad/radians,rate,now)*radians;
+    (void)ca_backend_set_gimbal_rates(s->backend,pitch_rate,v.radar_dir*rate*radians);
+    v.state=v.radar_dir<0?"radar sweeping left":"radar sweeping right";
+}
+
+// Keep claiming the gimbal. True once it is ours.
+static bool survey_ownership(ca_mavlink_server *s,uint64_t now)
+{
+    auto &v=*s->survey;
+    if(!v.claim_ms || now-v.claim_ms>=1000) { survey_claim(s,false); v.claim_ms=now; }
+    if(!v.owned)
+        v.state=v.rejected_ms && now-v.rejected_ms<2000 ?
+            "waiting for gimbal ownership: mount retracted or not ready" : "waiting for gimbal ownership";
+    return v.owned;
+}
+
 static void update_survey(ca_mavlink_server *s,uint64_t now)
 {
     if(!s->survey) return;
@@ -298,20 +480,27 @@ static void update_survey(ca_mavlink_server *s,uint64_t now)
         else { ++v.skipped; ca_log("Survey image %d failed: %s (settled=%d window=%lldms)",result.request.index,strerror(result.error),
             int(result.request.settled),(long long)(result.request.deadline_ms-result.request.eligible_ms)); }
         survey_capture_notice(s,result);
-        if(result.error && result.error!=ECANCELED && result.error!=ETIMEDOUT)
+        // A late error from an earlier session does not pause this one.
+        if(result.request.generation==v.generation && result.error && result.error!=ECANCELED && result.error!=ETIMEDOUT)
             survey_pause(s,"survey paused: capture/storage failure");
         if(!result.error && result.request.generation==v.generation && v.remaining>0 && --v.remaining==0)
             survey_pause(s,"survey complete: image count reached");
     }
     survey_status_file(s,now);
-    if(!survey_running(s)) return;
-    survey_request_mission_item(s,now);
+    if(v.stop_until && (now>=v.stop_until || ca_backend_set_gimbal_rates(s->backend,0,0)==0)) v.stop_until=0;
+    if(!gimbal_session(s)) return;
+    if(survey_running(s)) survey_request_mission_item(s,now);
     const auto tracking=ca_media_tracking_status(s->media);
     if(tracking.state==CA_TRACK_ACQUIRING || tracking.state==CA_TRACK_ACTIVE || tracking.state==CA_TRACK_COASTING) {
         survey_pause(s,"survey paused: image tracking"); return;
     }
     if(s->manual_control && *s->manual_control) { survey_pause(s,"survey paused: manual control"); return; }
     if(v.owned && now-v.manager_ms>3000) { survey_pause(s,"survey paused: ownership timeout"); return; }
+    // Radar uses no lens, so it does not wait for one.
+    if(radar_running(s)) {
+        if(survey_ownership(s,now)) update_radar(s,now);
+        return;
+    }
     const auto &cfg=s->settings.survey;
     const unsigned photo=ca_survey_photo_lens(cfg);
     if(!ca_media_survey_available(s->media,photo)) {
@@ -339,12 +528,7 @@ static void update_survey(ca_mavlink_server *s,uint64_t now)
         }
         if(missing_grid || !v.owned) return;
     } else v.fov_warned=false;
-    if(!v.claim_ms || now-v.claim_ms>=1000) { survey_claim(s,false); v.claim_ms=now; }
-    if(!v.owned) {
-        v.state=v.rejected_ms && now-v.rejected_ms<2000 ?
-            "waiting for gimbal ownership: mount retracted or not ready" : "waiting for gimbal ownership";
-        return;
-    }
+    if(!survey_ownership(s,now)) return;
     ca_survey_pose pose{};
     float yaw=0,yaw_rate=0;
     bool valid=current_vehicle_position(s,&pose.lat,&pose.lon,&pose.alt) && current_vehicle_attitude(s,&yaw,&yaw_rate);

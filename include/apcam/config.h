@@ -175,8 +175,10 @@ struct ca_network_config {
 };
 
 enum ca_survey_pattern { CA_SURVEY_BOTH=0, CA_SURVEY_LEFT_RIGHT=1, CA_SURVEY_FORE_AFT=2, CA_SURVEY_FORE_ONLY=3,
-                         CA_SURVEY_FORE_WIDE=4, CA_SURVEY_PORT=5, CA_SURVEY_STARBOARD=6, CA_SURVEY_AFT_ONLY=7 };
+                         CA_SURVEY_FORE_WIDE=4, CA_SURVEY_PORT=5, CA_SURVEY_STARBOARD=6, CA_SURVEY_AFT_ONLY=7,
+                         CA_SURVEY_RADAR=8 /* yaw sweep limit to limit; no ground grid */ };
 
+enum ca_radar_pitch_source { CA_RADAR_PITCH_SET=0, CA_RADAR_PITCH_CURRENT=1 };
 enum ca_survey_aim { CA_SURVEY_AIM_ROWS=0, CA_SURVEY_AIM_AHEAD=1 };
 
 struct ca_survey_config {
@@ -199,6 +201,12 @@ struct ca_survey_config {
     unsigned turn_deg;
     unsigned aim; // 0 fixed ground rows, 1 ahead of the aircraft
     unsigned side_pct; // sideways offset of left/right views, % AGL; 0 one footprint spacing
+    unsigned radar_rate; // radar mode yaw rate, deg/s; 0 is the gimbal maximum
+    int radar_pitch; // radar mode pitch, deg from the horizon, positive up
+    unsigned radar_pitch_source; // 0 radar_pitch, 1 the gimbal's pitch when the sweep starts
+    unsigned radar_pitch_ch; // RC channel the pilot moves the radar pitch with; 0 for none
+    unsigned radar_pitch_rate; // deg/s at full travel of that channel
+    bool autostart; // start Survey (or radar) when the vehicle arms; stop it when it disarms
 };
 
 enum ca_vpn_provider { CA_VPN_ZEROTIER = 0 };

@@ -545,10 +545,10 @@ int APC_Media::set_recording(bool active)
             if (ca_c13_media_unmounted(_config.record_root)) { errno = ENODEV; return -1; }
             if (_photo_prepare && _photo_prepare(_photo_opaque) < 0) return -1;
         }
-        // A gimbal link fault must not keep the files open.
+#endif // APCAM_TARGET == APCAM_TARGET_C13
+        // Closing the files can block. A gimbal link fault must not keep them open.
         if (previous && !active && _photo_prepare && _photo_prepare(_photo_opaque) < 0)
             ca_log("gimbal stop before recording stop failed: %s", strerror(errno));
-#endif
         return _backend->set_recording(active);
     }();
     int saved_errno=errno;

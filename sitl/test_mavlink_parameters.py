@@ -37,7 +37,7 @@ GIMBAL = M.MAV_COMP_ID_GIMBAL
 EXPECTED = {
     "SURV_PATTERN", "SURV_LENS", "SURV_PHOTO", "SURV_OVERLAP", "SURV_FORE", "SURV_AFT", "SURV_SIDE", "SURV_BURST", "SURV_BURST_MS",
     "SURV_DWELL_MS", "SURV_SETTLE_MS", "SURV_ERROR_CD", "SURV_RATE_CD", "SURV_TERR_MS",
-    "SURV_TERR_M", "SURV_TERR_TOL", "SURV_MIN_SPEED", "SURV_TURN_DEG", "SURV_AIM",
+    "SURV_TERR_M", "SURV_TERR_TOL", "SURV_MIN_SPEED", "SURV_TURN_DEG", "SURV_AIM", "RADAR_RATE", "RADAR_PITCH", "RADAR_PITCH_SRC", "RADAR_PITCH_CH", "RADAR_PITCH_RT", "SURV_AUTOSTART",
     "LOG_DISARMED", "LIDAR_ENABLE", "OSD_CROSS", "OSD_THERMAL_FOV", "OSD_RECORD",
     "CAM_PHOTOSCOPE", "MOUNT_ORIENT", "UART_PROTOCOL", "THERMAL_PALETTE", "THERMAL_GAIN",
     "RAW_STREAM_FPS", "RAW_RECORD_FPS",
@@ -326,6 +326,11 @@ def main():
                     assert write(link, "CAL_W_PAN", 0)==0
             for name, value in values.items():
                 assert read(link, "", index=value.param_index).param_id == name
+            # A camera with Survey in its mode menu says so, also when it has only the radar pattern.
+            link.mav.command_long_send(42, CAMERA, M.MAV_CMD_REQUEST_MESSAGE, 0, M.MAVLINK_MSG_ID_CAMERA_INFORMATION,
+                                       0, 0, 0, 0, 0, 0)
+            info = receive(link, "CAMERA_INFORMATION")
+            assert info.flags & M.CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE, info
             assert read(link, "VIDEO_MAIN_CODEC").param_value == (1 if args.backend == "mt11" else 0)  # exactly 16 bytes
             if args.backend == "mt11":
                 assert read(link, "REC_CODEC").param_value == 1
