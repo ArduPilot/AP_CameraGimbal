@@ -3319,7 +3319,9 @@ static uint8_t handle_ext_parameter(struct ca_mavlink_server *server,
         &server->encode_status, &response, &ack);
     (void)send_message(server, route, &response);
     if (found && ack.param_result == PARAM_ACK_ACCEPTED && p.operation != CA_CAMERA_CONFIG) {
-        ca_binlog_parameter(p.name,current,false);
+        // The C13 can still refuse a palette, so update_binlog() logs what it reads back.
+        if (APCAM_TARGET != APCAM_TARGET_C13 || p.operation != CA_CAMERA_PALETTE)
+            ca_binlog_parameter(p.name,current,false);
         send_camera_settings(server, route);
     }
     return ack.param_result;

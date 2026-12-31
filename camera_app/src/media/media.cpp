@@ -139,10 +139,14 @@ void APC_Media::_monitor_controls()
         const bool valid=!confirming ||
             _confirm_controls(have_gain ? gain : -1,have_palette ? palette : -1);
         _controls_lock.lock();
-        if (valid && generation==_controls_generation) {
+        if (generation==_controls_generation) {
             // A camera can have one control without the other.
-            if (have_gain) { _cached_gain=gain; _have_cached_gain=true; }
-            if (have_palette) { _cached_palette=palette; _have_cached_palette=true; }
+            if (valid && have_gain) { _cached_gain=gain; _have_cached_gain=true; }
+            // The C13 only queues a correction, so the reading still holds.
+            if ((valid || APCAM_TARGET == APCAM_TARGET_C13) && have_palette) {
+                _cached_palette=palette;
+                _have_cached_palette=true;
+            }
         }
         if (!_controls_stop) {
             struct timespec until;
@@ -159,38 +163,40 @@ void APC_Media::_monitor_controls()
  * not read. Returns true when the values read can be cached. */
 bool APC_Media::_confirm_controls(int gain, int palette)
 {
-    APC_LockGuard writer(_control_write_lock);
-    _controls_lock.lock();
-    // A live command during the read restarts its control's wait.
-    const int want_gain=_want_gain, want_palette=_want_palette;
-    const bool wrong_gain=!_gain_wait && want_gain>=0 && gain!=want_gain;
-    const bool wrong_palette=!_palette_wait && want_palette>=0 && palette!=want_palette;
-    if (!wrong_gain && !wrong_palette) {
-        if (_gain_wait || _palette_wait) { _controls_lock.unlock(); return true; }
-        _confirming=false;
-        _controls_lock.unlock();
-        ca_log("thermal module confirmed gain=%d palette=%d",gain,palette);
-        return true;
+    int want_gain, want_palette;
+    bool set_gain=false, set_palette=false, confirmed;
+    {
+        APC_LockGuard writer(_control_write_lock);
+        {
+            APC_LockGuard guard(_controls_lock);
+            // A live command during the read restarts its control's wait.
+            want_gain=_want_gain; want_palette=_want_palette;
+            const bool wrong_gain=!_gain_wait && want_gain>=0 && gain!=want_gain;
+            const bool wrong_palette=!_palette_wait && want_palette>=0 && palette!=want_palette;
+            confirmed=!wrong_gain && !wrong_palette;
+            if (confirmed && (_gain_wait || _palette_wait)) return true;
+            // A read can fail while writes work. Retry each control independently,
+            // allowing the module to settle before checking each write.
+            set_gain=wrong_gain && _gain_sets;
+            set_palette=wrong_palette && _palette_sets;
+            if (set_gain) {
+                _gain_sets--;
+                _gain_wait=8;
+            }
+            if (set_palette) {
+                _palette_sets--;
+                _palette_wait=8;
+            }
+            _confirming=_gain_wait || _palette_wait;
+        }
+        if (set_gain) (void)_backend->set_thermal_gain((uint8_t)want_gain);
+        if (set_palette) (void)_backend->set_thermal_palette((uint8_t)want_palette);
     }
-    // A read can fail while writes work. Retry each control independently,
-    // allowing the module to settle before checking each write.
-    const bool set_gain=wrong_gain && _gain_sets;
-    const bool set_palette=wrong_palette && _palette_sets;
-    if (set_gain) {
-        _gain_sets--;
-        _gain_wait=8;
-    }
-    if (set_palette) {
-        _palette_sets--;
-        _palette_wait=8;
-    }
-    _confirming=_gain_wait || _palette_wait;
-    _controls_lock.unlock();
-    ca_log("thermal module reports gain=%d palette=%d, wanted gain=%d palette=%d%s",
-           gain,palette,want_gain,want_palette,
-           set_gain || set_palette ? "; setting" : "");
-    if (set_gain) (void)_backend->set_thermal_gain((uint8_t)want_gain);
-    if (set_palette) (void)_backend->set_thermal_palette((uint8_t)want_palette);
+    // Logged without the locks, which commands wait for.
+    if (confirmed) ca_log("thermal module confirmed gain=%d palette=%d",gain,palette);
+    else ca_log("thermal module reports gain=%d palette=%d, wanted gain=%d palette=%d%s",
+                gain,palette,want_gain,want_palette,
+                set_gain || set_palette ? "; set again" : "");
     return !set_gain && !set_palette;
 }
 
@@ -748,6 +754,7 @@ int APC_Media::get_thermal_palette(uint8_t *palette)
   if (!result) {
       APC_LockGuard guard(_controls_lock);
       _cached_palette=*palette;
+      _have_cached_palette=true;
       _controls_generation++;
   }
   return result; }
