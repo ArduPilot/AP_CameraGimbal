@@ -229,6 +229,12 @@ public:
     {
         return lens == CA_MEDIA_LENS_WIDE ? requested_zoom.load() : NAN;
     }
+    bool photo_size(unsigned *width, unsigned *height) const override
+    {
+        *width = photo_width;
+        *height = photo_height;
+        return *width && *height;
+    }
     float hfov(bool thermal) const override { return thermal ? NAN : ca_lens1_hfov(zoom()); }
     unsigned frame_rate(bool thermal) const override { return stream_fps(thermal); }
     int set_lens(enum ca_media_lens lens) override { return lens == CA_MEDIA_LENS_WIDE ? 0 : unsupported(); }
@@ -276,6 +282,16 @@ private:
     }
     bool open_pipeline(unsigned i)
     {
+        if (!open_encoder(i)) return false;
+        unsigned width, height;
+        if (!i && streams[i].pipeline->capture_size(width, height)) {
+            photo_width = width;
+            photo_height = height;
+        }
+        return true;
+    }
+    bool open_encoder(unsigned i)
+    {
         return streams[i].pipeline->open(i, widths[i], heights[i], stream_fps(i),
             i ? config.settings.sub_bitrate_kbps : config.settings.main_bitrate_kbps, codec(i) == CA_VIDEO_H265);
     }
@@ -317,8 +333,9 @@ private:
             }
             if (!have) continue;
             // one pose and field of view for every copy of this frame
-            const ca_optics optics = i ? ca_optics_sample_unzoomed(CA_CAL_THERMAL, hfov(true)) :
+            ca_optics optics = i ? ca_optics_sample_unzoomed(CA_CAL_THERMAL, hfov(true)) :
                 ca_optics_sample(CA_CAL_WIDE, hfov(false), 0);
+            if (!i) optics.pose.zoom = zoom(); // this frame's crop; the sampled value can be older
             ca_live_video_server_publish(live, i, frame.data(), frame.size(), pts, key, &optics);
             ca_rtsp_push_video_timed(rtsp, i, frame.data(), frame.size(), key, &optics, pts);
             if (!i) continue; // the RGB recorder thread writes the full-size frames
@@ -432,6 +449,7 @@ private:
     std::atomic<bool> rotate_image;
     std::atomic<uint32_t> zoom_step{0}, want_zoom_step{0};
     std::atomic<float> requested_zoom{1};
+    std::atomic<unsigned> photo_width{0}, photo_height{0};
     struct Stream {
         std::unique_ptr<C13Pipeline> pipeline;
         std::thread worker;

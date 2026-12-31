@@ -113,7 +113,8 @@ public:
 
     bool encode(VIDEO_FRAME_INFO_S &input, std::vector<uint8_t> &out, bool &key)
     {
-        if (timed_out && !drop_late_packets()) return false;
+        refused = timed_out && !drop_late_packets();
+        if (refused) return false;
         if (!sdk("SendFrame", RK_MPI_VENC_SendFrame(channel, &input, 1000))) return false;
         VENC_PACK_S pack{};
         VENC_STREAM_S stream{};
@@ -140,13 +141,16 @@ public:
         return sdk("ReleaseStream", RK_MPI_VENC_ReleaseStream(channel, &stream)) && ok;
     }
 
+    // The last frame was not sent, because the one before it is still encoding.
+    bool busy() const { return refused; }
+
     ~Encoder() { close(); }
     void close()
     {
         if (receiving) RK_MPI_VENC_StopRecvFrame(channel);
         if (channel >= 0) RK_MPI_VENC_DestroyChn(channel);
         channel = -1;
-        receiving = timed_out = false;
+        receiving = timed_out = refused = false;
     }
 private:
     // A packet that arrives after its timeout would be taken for the next frame's.
@@ -178,7 +182,7 @@ private:
         sdk("SetRcParam", RK_MPI_VENC_SetRcParam(channel, &p));
     }
     int channel{-1};
-    bool hevc{}, receiving{}, timed_out{};
+    bool hevc{}, receiving{}, timed_out{}, refused{};
 };
 
 // Memory guards for the RGB path. The camera has 45 MB of RAM and a 78 MB CMA heap.
@@ -295,6 +299,10 @@ public:
             ca_log("C13 RGB capture lost a buffer; reopening capture");
             return false;
         }
+        if (scaler_failed) {
+            ca_log("C13 RGB scaler failed; reopening capture");
+            return false;
+        }
         if (stream_failures >= max_stream_failures) {
             ca_log("C13 live stream failed %u times in a row; reopening capture", stream_failures);
             return false;
@@ -328,11 +336,16 @@ public:
         }
         rec_fps = fps_limit < 1 || fps_limit > 30 ? 30 : fps_limit;
         rec_pacer.set_rate(rec_fps);
-        if (!rec_enc.open(4, false, sw, sh, rec_fps, kbps, hevc, rec_fps, true, true)) return false;
+        if (!rec_enc.open(4, false, sw, sh, rec_fps, kbps, hevc, rec_fps, true, true)) {
+            rec_enc.close();
+            errno = EIO;
+            return false;
+        }
         const Resources after = read_resources();
         ca_log("C13 recording encoder took %d kB of CMA", int(after.cma_used_kb) - int(r.cma_used_kb));
         sink = std::move(record_sink);
         rec_quit = false; rec_lost = false; rec_failures = 0;
+        last_encoded_us = now_us();
         rec_pending = -1;
         writer_quit = false;
         writer_queue.clear();
@@ -384,6 +397,7 @@ public:
 private:
     static constexpr unsigned buffers = 4;
     static constexpr unsigned max_stream_failures = 5;
+    static constexpr uint64_t max_stall_us = 5000000;
 
     void close()
     {
@@ -444,7 +458,9 @@ private:
         idx = b.index;
         pts = uint64_t(b.timestamp.tv_sec)*1000000 + b.timestamp.tv_usec;
         { std::lock_guard<std::mutex> g(refs_mutex); refs[idx] = 1; }
-        if (b.flags & V4L2_BUF_FLAG_ERROR) {
+        // Rockit reads the buffer from its start, so an offset cannot be used.
+        if ((b.flags & V4L2_BUF_FLAG_ERROR) || plane.data_offset || plane.bytesused < pitch*sh*3/2) {
+            ca_log("C13 RGB capture: bad frame, flags %#x, %u bytes at offset %u", b.flags, plane.bytesused, plane.data_offset);
             release(idx);
             return false;
         }
@@ -475,7 +491,11 @@ private:
         VIDEO_FRAME_INFO_S in = frame_info(idx, pts), scaled{};
         const uint64_t started_us = now_us();
         if (!sdk("VPSS_SendFrame", RK_MPI_VPSS_SendFrame(0, 0, &in, 1000)) ||
-            !sdk("VPSS_GetChnFrame", RK_MPI_VPSS_GetChnFrame(0, 0, &scaled, 1000))) return false;
+            !sdk("VPSS_GetChnFrame", RK_MPI_VPSS_GetChnFrame(0, 0, &scaled, 1000))) {
+            // If the frame still came out later, every picture after it would be one behind.
+            scaler_failed = true;
+            return false;
+        }
         ++scaler_out;
         const uint64_t scaled_us = now_us();
         scale_us += scaled_us - started_us;
@@ -499,7 +519,10 @@ private:
           rec_pending = int(idx);
           rec_pending_pts = pts;
           // The recording is always the full frame, whatever the live zoom.
-          rec_pending_optics = ca_optics_sample_unzoomed(CA_CAL_WIDE, ca_lens1_hfov(1)); }
+          rec_pending_optics = ca_optics_sample_unzoomed(CA_CAL_WIDE, ca_lens1_hfov(1));
+          timespec utc{};
+          clock_gettime(CLOCK_REALTIME, &utc);
+          rec_pending_optics.utc_us = uint64_t(utc.tv_sec)*1000000 + uint64_t(utc.tv_nsec)/1000; }
         rec_cv.notify_one();
     }
 
@@ -524,16 +547,23 @@ private:
             const uint64_t began_us = now_us();
             const bool encoded = rec_enc.encode(in, out, key);
             const uint64_t took_us = now_us() - began_us;
-            rec_encode_us += took_us;
             if (took_us > rec_encode_max_us) rec_encode_max_us = took_us;
             if (encoded) {
                 rec_failures = 0;
+                last_encoded_us = began_us + took_us;
+                rec_encode_us += took_us;
                 ++rec_encoded;
                 ++rec_window;
                 queue_for_writer(out, pts, key, optics);
-            } else if (++rec_failures >= 5) {
-                ca_log("C13 recording encoder failed %u times in a row", rec_failures);
-                rec_lost = true;
+            } else {
+                // Frames refused during one stall are not more failures, but a stall must end.
+                if (rec_enc.busy()) ++rec_dropped;
+                else ++rec_failures;
+                if (!rec_lost && (rec_failures >= 5 || began_us + took_us - last_encoded_us > max_stall_us)) {
+                    ca_log("C13 recording encoder failed %u times in a row, last frame %.1f s ago", rec_failures,
+                           (began_us + took_us - last_encoded_us) / 1e6);
+                    rec_lost = true;
+                }
             }
             release(idx);
         }
@@ -640,6 +670,7 @@ private:
     std::atomic<bool> requeue_failed{false};
     Encoder stream_enc;
     int scaler_out{};
+    bool scaler_failed{};
     unsigned captured{}, stream_encoded{}, stream_failures{};
     unsigned rec_fps{30};
     FramePacer rec_pacer;
@@ -669,6 +700,7 @@ private:
     unsigned logged_drops{0};
     std::atomic<uint64_t> rec_encode_us{0}, rec_encode_max_us{0};
     unsigned rec_failures{};
+    uint64_t last_encoded_us{};
 };
 }
 
