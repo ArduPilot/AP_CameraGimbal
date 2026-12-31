@@ -121,6 +121,29 @@ def run(binary):
                         yaw, pitch, roll = struct.unpack('<3h', siyi_request(sock, 20, 0x0d)[:6])
                     return yaw/10, pitch/10
 
+                def parameter(name, value):
+                    link.mav.param_set_send(42, 100, name.encode(), value, M.MAV_PARAM_TYPE_INT32)
+                    receive(link, 'PARAM_VALUE', lambda m: m.param_id == name)
+
+                def rate_sent(rate, since, timeout=1):
+                    deadline = time.monotonic()+timeout
+                    while rate not in tap.rates[since:] and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    return rate in tap.rates[since:]
+
+                # Leaving radar before it owns the gimbal does not stop another controller's rate.
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
+                time.sleep(.2)
+                sent = len(tap.rates)
+                fc.mav.gimbal_device_set_attitude_send(42, 154, 0, [float('nan')]*4, 0, 0, .3)
+                deadline = time.monotonic()+1
+                while len(tap.rates) == sent and time.monotonic() < deadline:
+                    time.sleep(.01)
+                assert tap.rates[sent:] and tap.rates[-1] != (0, 0), tap.rates[sent:]
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 0])
+                time.sleep(.3)
+                assert (0, 0) not in tap.rates[sent:], 'radar stopped a rate it did not own'
+
                 # Radar waits for the gimbal manager, then sweeps.
                 command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
                 state(lambda s: s.get('mode') == MODE_RADAR)
@@ -156,7 +179,7 @@ def run(binary):
                 owner()
                 sent = len(tap.rates)
                 command(M.MAV_CMD_IMAGE_START_CAPTURE, [0, 0, 1])
-                assert (0, 0) in tap.rates[sent:], 'gimbal still turning during a photo'
+                assert rate_sent((0, 0), sent), 'gimbal still turning during a photo'
                 state(lambda s: s['state'].startswith('radar sweeping') and tap.rates[-1][0] != 0)
 
                 # Another controller taking the gimbal stops the sweep.
@@ -205,6 +228,42 @@ def run(binary):
                 before = attitude()
                 time.sleep(.4)
                 assert attitude() == before, 'gimbal still moving after disarm'
+
+                # A survey started by hand keeps running on disarm, even after a paused one that arming started.
+                armed[0] = True
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                owner(False)
+                state(lambda s: s['state'].startswith('survey paused: gimbal takeover'))
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                armed[0] = False
+                deadline = time.monotonic()+1
+                while time.monotonic() < deadline:
+                    owner()
+                    assert status()['mode'] == MODE_RADAR, 'disarming stopped a survey started by hand'
+                    time.sleep(.05)
+                command(M.MAV_CMD_SET_CAMERA_MODE, [0, 0])
+                state(lambda s: s['mode'] == 0)
+
+                # A video format change waits for the recording to stop, and the sweep carries on meanwhile.
+                parameter('REC_AUTOSTART', 2)
+                armed[0] = True
+                state(lambda s: s['state'].startswith('radar sweeping'))
+                parameter('VIDEO_SUB_CODEC', 1)
+                deadline = time.monotonic()+1.5
+                while time.monotonic() < deadline:
+                    owner()
+                    assert status()['state'].startswith('radar sweeping'), status()['state']
+                    time.sleep(.05)
+                # On disarm the sweep stops before the recording files are closed.
+                armed[0] = False
+                state(lambda s: s['mode'] == 0)
+                log.flush()
+                lines = (root/'test.log').read_text().splitlines()
+                stops = [next(i for i in range(len(lines)-1, -1, -1) if text in lines[i])
+                         for text in ('survey stopped on disarm', 'recording stopped: vehicle')]
+                assert stops[0] < stops[1], 'recording closed while the gimbal was sweeping'
+                parameter('REC_AUTOSTART', 0)
 
                 # Closing the app during a sweep stops the gimbal.
                 command(M.MAV_CMD_SET_CAMERA_MODE, [0, MODE_RADAR])

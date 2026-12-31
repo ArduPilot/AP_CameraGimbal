@@ -326,6 +326,11 @@ def main():
                     assert write(link, "CAL_W_PAN", 0)==0
             for name, value in values.items():
                 assert read(link, "", index=value.param_index).param_id == name
+            # A camera with Survey in its mode menu says so, also when it has only the radar pattern.
+            link.mav.command_long_send(42, CAMERA, M.MAV_CMD_REQUEST_MESSAGE, 0, M.MAVLINK_MSG_ID_CAMERA_INFORMATION,
+                                       0, 0, 0, 0, 0, 0)
+            info = receive(link, "CAMERA_INFORMATION")
+            assert info.flags & M.CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE, info
             assert read(link, "VIDEO_MAIN_CODEC").param_value == (1 if args.backend == "mt11" else 0)  # exactly 16 bytes
             if args.backend == "mt11":
                 assert read(link, "REC_CODEC").param_value == 1
