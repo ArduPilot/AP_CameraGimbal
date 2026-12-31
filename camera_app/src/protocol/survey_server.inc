@@ -29,6 +29,7 @@ struct survey_runtime {
     bool paused=true, owned=false, grid_valid=false, target_valid=false, pending=false, acquired=false;
     mavlink_terrain_report_t terrain{};
     const char *state="idle";
+    uint64_t stop_until=0; // a stop that failed when the sweep ended is retried until then
     int radar_dir=-1; // -1 yaws toward the minimum (left), +1 toward the maximum (right)
     uint64_t radar_ms=0;
     float radar_last=0; bool radar_last_valid=false;
@@ -110,10 +111,10 @@ static void survey_claim(ca_mavlink_server *s, bool release)
 static void survey_release(ca_mavlink_server *s)
 {
     auto &v=*s->survey;
-    const bool was_radar=radar_selected(s) && s->camera_mode==CAMERA_MODE_IMAGE_SURVEY;
+    const bool was_radar=v.owned && radar_selected(s) && s->camera_mode==CAMERA_MODE_IMAGE_SURVEY;
     v.owned=false; v.grid_valid=false; v.target_valid=false;
     v.claim_ms=0; v.straight_ms=0;
-    if(was_radar) (void)ca_backend_set_gimbal_rates(s->backend,0,0);
+    if(was_radar && ca_backend_set_gimbal_rates(s->backend,0,0)<0) v.stop_until=monotonic_ms()+1000;
     ca_media_survey_cancel(s->media);
     s->target_location_active=false; stop_tracking_rate(s);
     survey_claim(s,true);
@@ -168,6 +169,8 @@ static uint8_t set_camera_mode(ca_mavlink_server *s, unsigned mode)
         auto &v=*s->survey;
         if(!survey_running(s) && !radar_running(s)) {
             survey_clear_external(s);
+            s->survey_autostarted=false; // survey_arming sets it after this returns
+            v.stop_until=0;
             v.paused=false; v.owned=false; v.grid_valid=false; v.target_valid=false;
             v.fov_warned=false; v.grid_hfov=0;
             v.claim_ms=0; v.manager_ms=0; v.straight_ms=0; v.rejected_ms=0; ++v.generation;
@@ -334,8 +337,8 @@ static void survey_status_file(ca_mavlink_server *s,uint64_t now)
     if(fclose(f)==0) rename(tmp,path); else unlink(tmp);
 }
 
-// Radar: sweep the yaw between its limits at a constant rate, pitch level
-// with the airframe. Yaw and pitch are vehicle-relative gimbal angles.
+// Radar: sweep the yaw between its limits at a constant rate, pitch level with the
+// horizon (the pitch feedback is already stabilized). Yaw is relative to the vehicle.
 static void update_radar(ca_mavlink_server *s,uint64_t now)
 {
     auto &v=*s->survey;
@@ -403,12 +406,14 @@ static void update_survey(ca_mavlink_server *s,uint64_t now)
         else { ++v.skipped; ca_log("Survey image %d failed: %s (settled=%d window=%lldms)",result.request.index,strerror(result.error),
             int(result.request.settled),(long long)(result.request.deadline_ms-result.request.eligible_ms)); }
         survey_capture_notice(s,result);
-        if(result.error && result.error!=ECANCELED && result.error!=ETIMEDOUT)
+        // A late error from an earlier session does not pause this one.
+        if(result.request.generation==v.generation && result.error && result.error!=ECANCELED && result.error!=ETIMEDOUT)
             survey_pause(s,"survey paused: capture/storage failure");
         if(!result.error && result.request.generation==v.generation && v.remaining>0 && --v.remaining==0)
             survey_pause(s,"survey complete: image count reached");
     }
     survey_status_file(s,now);
+    if(v.stop_until && (now>=v.stop_until || ca_backend_set_gimbal_rates(s->backend,0,0)==0)) v.stop_until=0;
     if(!gimbal_session(s)) return;
     if(survey_running(s)) survey_request_mission_item(s,now);
     const auto tracking=ca_media_tracking_status(s->media);

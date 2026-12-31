@@ -756,7 +756,7 @@ static void send_camera_information(struct ca_mavlink_server *server,
                  CAMERA_CAP_FLAGS_HAS_BASIC_ZOOM |
                  CAMERA_CAP_FLAGS_HAS_BASIC_FOCUS |
                  CAMERA_CAP_FLAGS_HAS_VIDEO_STREAM;
-    if(survey_ready(server)) info.flags |= CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE;
+    if(CA_HAVE_RADAR || survey_ready(server)) info.flags |= CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE;
 #ifdef CAMERA_APP_ZT30_RAM
     info.flags=CAMERA_CAP_FLAGS_HAS_VIDEO_STREAM;
 #endif
@@ -791,7 +791,7 @@ static void send_camera_information(struct ca_mavlink_server *server,
 #if APCAM_HAVE_THERMAL_RANGE
     info.flags |= CAMERA_CAP_FLAGS_HAS_THERMAL_RANGE;
 #endif
-    if(survey_ready(server))
+    if(CA_HAVE_RADAR || survey_ready(server))
         info.flags |= CAMERA_CAP_FLAGS_HAS_IMAGE_SURVEY_MODE;
     // Optional gimbal identity above is based on actual fresh MCU feedback.
 #endif
@@ -2716,7 +2716,8 @@ static int apply_runtime_config(struct ca_mavlink_server *server, const struct c
      * running while the event loop cannot service tracking or feedback. */
     if (pipeline && !was_recording) stop_tracking_rate(server);
     // The radar sweep is a rate command too, and a failed reconfigure would leave it running.
-    if (pipeline) survey_pause(server,"survey paused: configuration changed");
+    // While recording, the change is refused at once and retried when the recording stops.
+    if (pipeline && !was_recording) survey_pause(server,"survey paused: configuration changed");
     if (ca_media_configure(server->media, next) < 0) return -1;
     bool record = was_recording;
     if (next->autorecord != previous.autorecord) {
@@ -3447,6 +3448,8 @@ static void process_message(struct ca_mavlink_server *server,
             .source_system=message->sysid, .source_component=message->compid,
             .custom_mode=heartbeat.custom_mode, .type=heartbeat.type, .autopilot=heartbeat.autopilot,
             .base_mode=heartbeat.base_mode, .system_status=heartbeat.system_status, .version=heartbeat.mavlink_version);
+        // Before the recording: closing its files can block, which must not leave a sweep running.
+        survey_arming(server, was_armed, armed);
         /* Reconcile on each matching heartbeat, including the first heartbeat
          * after a restart while airborne. Link loss is not a disarm event. */
         if (server->settings.autorecord == CA_AUTORECORD_WHILE_ARMED &&
@@ -3459,7 +3462,6 @@ static void process_message(struct ca_mavlink_server *server,
                        server->system_id, armed ? "armed" : "disarmed");
             }
         }
-        survey_arming(server, was_armed, armed);
     }
     survey_message(server,message);
     if (message->msgid == MAVLINK_MSG_ID_HEARTBEAT) update_binlog(server, true);
