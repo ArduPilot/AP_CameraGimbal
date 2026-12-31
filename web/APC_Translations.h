@@ -1054,12 +1054,12 @@ static constexpr Translations translations = [] {
     result[S_P_RECORD_BITRATE] = {"Recording bitrate (kbps)", "录像码率 (kbps)", "録画ビットレート (kbps)"};
     result[S_H_RECORD_BITRATE] = {
         APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "–" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps; default "
-            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) ". Recordings use the full capture size and frame rate. "
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) ". For the RGB recording, which is always the full capture size; REC_MAIN_FPS sets its frame rate. The thermal recording uses the thermal stream's bitrate and frame rate. "
             "Applies after the camera app restarts.",
         APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "–" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps，默认 "
-            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。录像使用完整的采集分辨率和帧率。重启相机程序后生效。",
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。用于始终为完整采集分辨率的 RGB 录像，帧率由 REC_MAIN_FPS 设置。热成像录像使用热成像视频流的码率和帧率。重启相机程序后生效。",
         APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MIN_KBPS) "～" APCAM_STRING_VALUE(APCAM_RECORD_BITRATE_MAX_KBPS) " kbps、初期値 "
-            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。録画は撮像時の解像度とフレームレートで行います。カメラアプリの再起動後に反映されます。"};
+            APCAM_STRING_VALUE(APCAM_DEFAULT_RECORD_BITRATE_KBPS) "。常に撮像時の解像度で行う RGB 録画用で、フレームレートは REC_MAIN_FPS で設定します。サーマル録画はサーマル配信のビットレートとフレームレートを使います。カメラアプリの再起動後に反映されます。"};
 #endif
 #if APCAM_HAVE_PHOTO_RESOLUTION
     result[S_P_PHOTO_RESOLUTION] = {"Photo resolution", "照片分辨率", "写真の解像度"};

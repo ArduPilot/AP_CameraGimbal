@@ -293,6 +293,10 @@ c11-web: mt11-web.cpp ../include/apcam/c11_bundle.h gcu_manifest.h z1mini_mavlin
 	$(call progress,Linking $@)
 	$(C11_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -Wno-unused-function -DAPCAM_TARGET=APCAM_TARGET_C11 -D_FILE_OFFSET_BITS=64 -I$(C11_MAVLINK) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter %.cpp,$^) -lm
 
+.PHONY: c13-parameters-test
+c13-parameters-test: generated $(RPI_MAVLINK)/all/mavlink.h
+	python3 tests/test_c13_parameters.py '$(RPI_MAVLINK)'
+
 .PHONY: c13-sensors-test
 c13-sensors-test:
 	python3 c13/test_sensors.py
