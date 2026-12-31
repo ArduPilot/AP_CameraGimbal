@@ -261,6 +261,14 @@ int ca_backend_prepare_photo(ca_backend *b)
     return ca_backend_set_gimbal_rates(b, 0, 0);
 }
 
+// service_lidar() opens it again.
+static void close_lidar_uart(ca_backend *b, uint64_t now)
+{
+    close(b->lidar_fd);
+    b->lidar_fd = -1;
+    b->lidar_reopen = now + lidar_retry_ms;
+}
+
 static void read_lidar(ca_backend *b, uint64_t now)
 {
     // Bytes that waited while a photo blocked the loop have no sample time.
@@ -272,9 +280,7 @@ static void read_lidar(ca_backend *b, uint64_t now)
     uint8_t bytes[32];
     const ssize_t n = read(b->lidar_fd, bytes, sizeof(bytes));
     if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-        close(b->lidar_fd);
-        b->lidar_fd = -1;
-        b->lidar_reopen = now + lidar_retry_ms;
+        close_lidar_uart(b, now);
         return;
     }
     for (ssize_t i = 0; i < n; ++i) {
@@ -348,7 +354,14 @@ int ca_backend_request_lidar(ca_backend *b)
     // A reply cut short must not join the next one, read or not.
     tcflush(b->lidar_fd, TCIFLUSH);
     b->lidar_parser = {};
-    return write(b->lidar_fd, frame, sizeof(frame)) == sizeof(frame) ? 0 : -1;
+    if (write(b->lidar_fd, frame, sizeof(frame)) == sizeof(frame)) return 0;
+    const int error = errno;
+    if (error != EAGAIN && error != EWOULDBLOCK && error != EINTR) {
+        ca_log("C13 laser: UART write failed: %s", strerror(error));
+        close_lidar_uart(b, now_ms());
+    }
+    errno = error;
+    return -1;
 }
 bool ca_backend_lidar(const ca_backend *b, ca_lidar_range *range)
 {
@@ -428,8 +441,12 @@ bool ca_backend_recording(const ca_backend *b)
 const char *ca_backend_name(const ca_backend *) { return "c13"; }
 void ca_backend_close(ca_backend *b)
 {
-    if (b) b->lidar_retry = 0;
-    ca_backend_set_lidar(b, false);
+    // Nothing runs after this to switch a laser off that was left on.
+    for (int i = 0; b && i < 3; i++) {
+        b->lidar_retry = 0;
+        if (ca_backend_set_lidar(b, false) == 0) break;
+        usleep(20000);
+    }
     if (b && b->fd >= 0) {
         send_frame(b, "GSM", "0000");
         send_frame(b, "GAA", "00");
