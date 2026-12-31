@@ -140,6 +140,8 @@ jobs:
           make -f tools/dev.mk sitl-rate-default-test
       - name: Test system health BIN logging
         run: make -C camera_app system-stats-test
+      - name: Test the C13 laser rangefinder
+        run: make -C camera_app c13-lidar-test
       - name: Test Raspberry Pi image controls, CADDX gimbal and JPEG stills, and build against libcamera 0.2
         run: |
           make -C camera_app rpi_libcam_caddx-test uploader-test rpi-upload-test tests/camera-app-rpi-host
