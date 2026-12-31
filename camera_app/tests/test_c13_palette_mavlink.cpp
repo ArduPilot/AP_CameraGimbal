@@ -12,7 +12,8 @@
 void ca_log(const char *, ...) {}
 static char last_message[64];
 void ca_binlog_message(const char *text) { snprintf(last_message, sizeof last_message, "%s", text); }
-void ca_binlog_parameter(const char *, double, bool) {}
+static int logged_palette = -1;
+void ca_binlog_parameter(const char *name, double value, bool) { if (!strcmp(name, "CAM_PALETTE")) logged_palette = int(value); }
 bool ca_backend_has_gimbal(const ca_backend *) { return false; }
 int ca_backend_set_gimbal_rates(ca_backend *, float, float) { return 0; }
 void ca_calibration_reload(const ca_config &) {}
@@ -24,6 +25,14 @@ float ca_media_lens_zoom(const ca_media *, enum ca_media_lens) { return 1; }
 bool ca_media_recording(const ca_media *) { return false; }
 int ca_media_set_recording(ca_media *, bool) { return 0; }
 void ca_media_survey_cancel(ca_media *) {}
+bool ca_media_survey_available(ca_media *, unsigned) { return false; }
+float ca_media_survey_hfov(const ca_media *, unsigned) { return 0; }
+ca_optics ca_optics_from_pose(ca_cal_lens, float, const ca_metadata &) { return {}; }
+void ca_media_tracking_stop(ca_media *, ca_tracking_owner) {}
+int ca_media_set_thermal_main(ca_media *, bool) { return 0; }
+int ca_media_set_lens(ca_media *, enum ca_media_lens) { return 0; }
+int ca_media_set_lens_zoom(ca_media *, enum ca_media_lens, float) { return 0; }
+int ca_media_set_thermal_gain(ca_media *, uint8_t) { return 0; }
 bool ca_media_thermal_main(const ca_media *) { return false; }
 void ca_support_mavlink_send(ca_support_mavlink *, const mavlink_message_t *) {}
 
@@ -118,6 +127,33 @@ static void test_failed_change()
     unlink(path);
 }
 
+// An accepted choice is not logged as the module's palette, because the module can still refuse it.
+static void test_choice_not_logged()
+{
+    static ca_mavlink_server server{};
+    ca_config_defaults(&server.settings);
+    server.parameters = server.settings;
+    server.system_id = 42;
+    server.camera_component_id = 100;
+    static char no_config[] = "/nonexistent";
+    server.config_path = no_config;
+    mavlink_param_ext_set_t set{};
+    set.target_system = 42;
+    set.target_component = 100;
+    strcpy(set.param_id, "CAM_PALETTE");
+    ca_camera_parameter p;
+    assert(ca_camera_param_info(size_t(ca_camera_param_find("CAM_PALETTE")), &p));
+    set.param_type = uint8_t(p.type);
+    ext_encode(set.param_value, p.type, CA_PALETTE_RAINBOW);
+    mavlink_message_t message;
+    mavlink_msg_param_ext_set_encode(42, 1, &message, &set);
+    route to{};
+    to.kind = ROUTE_PROXY;
+    sent_palette = -1;
+    assert(handle_ext_parameter(&server, &to, &message) == PARAM_ACK_ACCEPTED && sent_palette == CA_PALETTE_RAINBOW);
+    assert(logged_palette == -1);
+}
+
 int main()
 {
     static_assert(APCAM_TARGET == APCAM_TARGET_C13 && !APCAM_HAVE_THERMAL, "build this for the C13");
@@ -138,5 +174,6 @@ int main()
     assert(camera_parameter_get(&server, &p, &value) && value == CA_PALETTE_BLACK_HOT);
     test_web_save();
     test_failed_change();
+    test_choice_not_logged();
     puts("PASS C13 palette applies live, always answers and reports a failed change");
 }

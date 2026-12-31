@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 static std::atomic<int> module_palette{CA_PALETTE_IRONBOW}; // -1: does not answer
+static std::atomic<int> answers{-1}; // stop answering after this many readings; -1: never
 
 class PaletteOnly final : public TestMediaBackend {
 public:
@@ -17,6 +18,7 @@ public:
     {
         const int palette = module_palette;
         if (palette < 0) { errno = EAGAIN; return -1; }
+        if (answers >= 0 && answers-- == 0) { answers = 0; errno = EAGAIN; return -1; }
         *value = uint8_t(palette);
         return 0;
     }
@@ -60,6 +62,26 @@ int main()
     assert(ca_media_open(&media, &config) == 0);
     usleep(3500000);
     assert(!ca_media_thermal_palette_failed(media, &palette));
+    ca_media_close(media);
+
+    // One reading, which starts a correction in the second check, is still what the module shows.
+    assert(ca_media_open(&media, &config) == 0);
+    usleep(500000);
+    answers = 1;
+    module_palette = CA_PALETTE_BLACK_HOT;
+    usleep(1000000);
+    assert(answers == 0);
+    assert(ca_media_cached_thermal_controls(media, nullptr, &palette) && palette == CA_PALETTE_BLACK_HOT);
+    ca_media_close(media);
+
+    // So is a reading made for a request.
+    answers = -1;
+    module_palette = -1;
+    assert(ca_media_open(&media, &config) == 0);
+    usleep(200000);
+    module_palette = CA_PALETTE_RAINBOW;
+    assert(ca_media_get_thermal_palette(media, &palette) == 0);
+    assert(ca_media_cached_thermal_controls(media, nullptr, &palette) && palette == CA_PALETTE_RAINBOW);
     ca_media_close(media);
     puts("PASS C13 palette cache holds readings, and a failure waits for the startup check");
 }
