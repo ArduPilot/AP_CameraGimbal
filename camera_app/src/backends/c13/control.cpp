@@ -354,8 +354,9 @@ int ca_backend_request_lidar(ca_backend *b)
     // A reply cut short must not join the next one, read or not.
     tcflush(b->lidar_fd, TCIFLUSH);
     b->lidar_parser = {};
-    if (write(b->lidar_fd, frame, sizeof(frame)) == sizeof(frame)) return 0;
-    const int error = errno;
+    const ssize_t count = write(b->lidar_fd, frame, sizeof(frame));
+    if (count == sizeof(frame)) return 0;
+    const int error = count < 0 ? errno : EIO; // a short write leaves errno alone
     if (error != EAGAIN && error != EWOULDBLOCK && error != EINTR) {
         ca_log("C13 laser: UART write failed: %s", strerror(error));
         close_lidar_uart(b, now_ms());

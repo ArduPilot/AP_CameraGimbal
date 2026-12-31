@@ -47,10 +47,11 @@ static ssize_t test_read(int fd, void *data, size_t size)
     if (read_mode == READ_ERROR) { errno = EIO; return -1; }
     return read_mode == READ_HANGUP ? 0 : read(fd, data, size);
 }
-static bool write_fails;
+static bool write_fails, write_short;
 static ssize_t test_write(int fd, const void *data, size_t size)
 {
     if (write_fails) { errno = EIO; return -1; }
+    if (write_short) { errno = EAGAIN; return write(fd, data, size - 1); } // errno as an earlier call left it
     return write(fd, data, size);
 }
 static void *test_mmap(void *, size_t, int, int, int, off_t) { return registers; }
@@ -187,6 +188,18 @@ static void test_failed_request_reopens()
     assert(uart_opens == 2 && !ca_backend_request_lidar(laser.backend));
 }
 
+static void test_short_request_reopens()
+{
+    Laser laser;
+    write_short = true;
+    const int result = ca_backend_request_lidar(laser.backend);
+    const int error = errno;
+    write_short = false;
+    assert(result < 0 && error == EIO);
+    laser.run(1200);
+    assert(uart_opens == 2 && !ca_backend_request_lidar(laser.backend));
+}
+
 // The destructor closes the backend and checks that the laser is off.
 static void test_close_tries_again()
 {
@@ -197,7 +210,8 @@ static void test_close_tries_again()
 int main(int argc, char **argv)
 {
     void (*const tests[])() = {test_range, test_cut_short, test_hangup_reopens, test_off_while_uart_fails,
-                               test_off_retried, test_failed_request_reopens, test_close_tries_again};
+                               test_off_retried, test_failed_request_reopens, test_short_request_reopens,
+                               test_close_tries_again};
     const int only = argc > 1 ? atoi(argv[1]) : -1;
     for (int i = 0; i < int(sizeof(tests) / sizeof(tests[0])); i++) if (only < 0 || only == i) tests[i]();
     puts("PASS C13 laser power, UART recovery and replies");
