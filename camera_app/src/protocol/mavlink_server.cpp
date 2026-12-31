@@ -31,6 +31,7 @@
 #include "camera_app/tracking_rate.h"
 #include "camera_app/survey.h"
 #include "camera_app/detection.h"
+#include "camera_app/landing.h"
 #include "camera_app/thermal_detector.h"
 #include "camera_app/telemetry_time.h"
 #include "camera_app/thermal_stream.h"
@@ -167,6 +168,10 @@ struct ca_mavlink_server {
     uint64_t zoom_updated_ms;
     float focus_percent;
     uint64_t started_ms;
+#ifdef CA_HAVE_APRILTAG
+    uint64_t landing_sent_ms;
+    bool landing_announced;
+#endif
     uint64_t last_heartbeat_ms;
     uint64_t last_attitude_request_ms;
     uint64_t last_attitude_status_ms;
@@ -2906,6 +2911,7 @@ static void reload_config(struct ca_mavlink_server *server, uint64_t now)
     }
     memcpy(next.timezone, desired.timezone, sizeof(next.timezone));
     next.network_capture = desired.network_capture;
+    next.landing = desired.landing;
     next.vpn = desired.vpn;
     memcpy(next.video1_uri, desired.video1_uri, sizeof(next.video1_uri));
     memcpy(next.video2_uri, desired.video2_uri, sizeof(next.video2_uri));
@@ -3680,6 +3686,38 @@ static int read_uart(struct ca_mavlink_server *server)
 #include "apcam/survey_runtime.h"
 #include "apcam/flow_status.h"
 #include "survey_server.inc"
+#ifdef CA_HAVE_APRILTAG
+static void update_landing(ca_mavlink_server *s, uint64_t now)
+{
+    ca_media_landing_update(s->media,s->backend,s->settings.landing);
+    if(!ca_media_landing_available(s->media)) return;
+    if(!s->landing_announced && have_peer(s)) {
+        parameter_status(s,"Landing target detection enabled");
+        s->landing_announced=true;
+    }
+    const unsigned rate=std::clamp(s->settings.landing.rate_hz,1U,15U);
+    // Only the flight controller uses this message, as with optical flow.
+    if(now-s->landing_sent_ms<(1000+rate-1)/rate || !s->have_flight_controller_route) return;
+    ca_landing_result r;
+    if(!ca_media_landing_poll(s->media,r) || now>r.timestamp_ms+250 || r.timestamp_ms< s->started_ms) return;
+    mavlink_landing_target_t packet{};
+    packet.time_usec=(r.timestamp_ms-s->started_ms)*1000;
+    // One target is reported; [landing] tag_id selects which AprilTag it is.
+    packet.target_num=0;
+    packet.frame=MAV_FRAME_LOCAL_FRD;
+    packet.angle_x=r.angle_x; packet.angle_y=r.angle_y;
+    packet.size_x=r.size_x; packet.size_y=r.size_y;
+    packet.type=LANDING_TARGET_TYPE_VISION_FIDUCIAL;
+    packet.distance=r.distance_m;
+    // Distance is reported when tag size is configured; otherwise ArduPilot needs a rangefinder.
+    // position_valid stays zero.
+    mavlink_message_t message;
+    mavlink_msg_landing_target_encode_status(s->system_id,s->camera_component_id,&s->encode_status,&message,&packet);
+    (void)send_message(s,&s->flight_controller_route,&message);
+    s->landing_sent_ms=now;
+}
+#endif
+
 #include "detect_server.inc"
 
 static uint8_t survey_capture_start(ca_mavlink_server *s,int32_t count,float interval)
@@ -4171,6 +4209,9 @@ void ca_mavlink_server_periodic(struct ca_mavlink_server *server)
 #endif
     ca_metadata_record_sample(now);
     update_survey(server, now);
+#ifdef CA_HAVE_APRILTAG
+    update_landing(server, monotonic_ms());
+#endif
 #if APCAM_HAVE_RAW_THERMAL
     // a fresh time: a settings reload above can stall for seconds, and stale scans must be seen as stale
     update_detection(server, monotonic_ms());

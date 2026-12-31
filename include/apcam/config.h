@@ -209,6 +209,13 @@ struct ca_vpn_config {
 };
 
 enum ca_detect_allow { CA_DETECT_FIXED=0, CA_DETECT_CAPPED=1, CA_DETECT_ROOT=2, CA_DETECT_FIXED_ROOT=3, CA_DETECT_PROPORTIONAL=4 };
+struct ca_landing_config {
+    bool enabled;
+    int tag_id; // -1: largest tag36h11
+    unsigned rate_hz;
+    unsigned tag_size_mm; // outer edge of the black square in millimetres; 0 = unknown, distance not reported
+};
+
 struct ca_detect_config {
     bool enable;
     unsigned gap;        // 0.25 degC steps
@@ -262,6 +269,7 @@ struct ca_config {
     struct ca_survey_config survey;
     struct ca_detect_config detect;
     struct ca_optical_flow_config optical_flow;
+    struct ca_landing_config landing;
     struct ca_network_config network;
     bool network_capture;
     struct ca_vpn_config vpn;

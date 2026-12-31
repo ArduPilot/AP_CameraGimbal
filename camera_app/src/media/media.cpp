@@ -238,6 +238,7 @@ void APC_Media::_stop_controls_monitor()
 #if APCAM_HAVE_OPTICAL_FLOW
     _flow.close();
 #endif
+    _landing.close();
     if (!_controls_running && !_exposure_running) return;
     {
         APC_LockGuard guard(_controls_lock);
@@ -955,3 +956,10 @@ bool ca_media_survey_poll(ca_media *m, ca_survey_result &r) { return m && m->sur
 void ca_media_survey_cancel(ca_media *m) { if(m) m->survey_cancel(); }
 
 float ca_media_survey_hfov(const ca_media *m,unsigned lens) { return m?m->survey_hfov(lens):0; }
+
+void ca_media_landing_update(ca_media *media, ca_backend *gimbal, const ca_landing_config &config)
+{ if(media) media->landing_update(gimbal,config); }
+bool ca_media_landing_poll(ca_media *media, ca_landing_result &result)
+{ return media && media->landing().poll(result); }
+bool ca_media_landing_available(ca_media *media)
+{ return media && media->landing().available(); }

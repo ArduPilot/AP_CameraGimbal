@@ -78,6 +78,11 @@ mounted microSD card and are stored under `/mnt/mmc/DCIM/record`.
 
 ## Operation
 
+The optional AprilTag landing target detector needs a build with `APRILTAG_ROOT`
+and is configured in the `[landing]` section of `camera.ini`.
+See [AprilTag landing target](../../sitl/README.md#apriltag-landing-target)
+for setup, tests and limitations.
+
 - Native web UI: `http://CAMERA/`, initial login **admin / ardupilot**.
 - MAVLink: TCP/UDP 16001. System ID 0 selects a flight controller automatically.
 - XFRobot: TCP 2332 and UDP 2337, with replies on UDP 2338.

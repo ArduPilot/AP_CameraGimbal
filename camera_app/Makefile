@@ -257,6 +257,12 @@ RPI_HOST_SOURCES := $(filter-out $(CONTROL_DIR)/control.cpp src/protocol/unigcs.
 SITL_VARIANT := $(if $(filter mt11,$(CAMERA_BACKEND)),sitl,$(CAMERA_BACKEND)-sitl)
 SITL_TARGET ?= ../build/$(SITL_VARIANT)/camera-app
 SITL_OBJDIR ?= build/$(SITL_VARIANT)
+# Keep enabled and disabled C++ objects separate when APRILTAG_ROOT changes.
+ifneq ($(strip $(APRILTAG_ROOT)),)
+ifeq ($(CAMERA_BACKEND),z1mini)
+SITL_OBJDIR := $(SITL_OBJDIR)-apriltag
+endif
+endif
 SITL_EXTRA_CPPFLAGS ?=
 # The simulators include the upload code of the camera they simulate, which needs Mbed TLS built for the host.
 # A camera that has it in its firmware only when built with -DAPCAM_ENABLE_UPLOAD has that here too.
@@ -1405,3 +1411,86 @@ tests/test_dropbox: tests/test_dropbox.cpp src/upload/gdrive.cpp src/upload/drop
 dropbox-test: tests/test_dropbox
 	python3 tests/test_dropbox.py ./tests/test_dropbox
 test: dropbox-test
+
+# Optional AprilRobotics v3.4.3 (BSD-2): C detector + tag36h11 only.
+# Firmware support is opt-in for Z1-Mini; host objects remain separate.
+HOST_CC ?= cc
+LANDING_CORE := src/media/landing_detector.cpp
+LANDING_TEST_FLAGS := -O2 -std=gnu++17 -Wall -Wextra -Werror -Iinclude -I../include $(APCAM_CPPFLAGS)
+.PHONY: landing-test landing-stub-test
+landing-stub-test: build/tests/test_landing_stub
+	./$<
+build/tests/test_landing_stub: tests/test_landing.cpp $(LANDING_CORE) include/camera_app/landing.h
+	mkdir -p $(@D)
+	$(HOST_CXX) $(LANDING_TEST_FLAGS) $(filter %.cpp,$^) -o $@ -lm
+
+ifneq ($(strip $(APRILTAG_ROOT)),)
+APRILTAG_SOURCES := apriltag.c apriltag_quad_thresh.c tag36h11.c $(patsubst $(APRILTAG_ROOT)/%,%,$(wildcard $(APRILTAG_ROOT)/common/*.c))
+APRILTAG_OBJECTS := $(addprefix build/host/apriltag/,$(APRILTAG_SOURCES:.c=.o))
+APRILTAG_FLAGS := -DCA_HAVE_APRILTAG=1 -isystem $(APRILTAG_ROOT)
+build/host/apriltag/%.o: $(APRILTAG_ROOT)/%.c
+	mkdir -p $(@D)
+	$(HOST_CC) -O2 -std=gnu11 -D_DEFAULT_SOURCE -I$(APRILTAG_ROOT) $(DEPFLAGS) -c $< -o $@
+-include $(APRILTAG_OBJECTS:.o=.d)
+ifeq ($(CAMERA_BACKEND),z1mini)
+SITL_EXTRA_CPPFLAGS += $(APRILTAG_FLAGS)
+SITL_APP_OBJECTS += $(SITL_OBJDIR)/c/src/media/landing.o $(SITL_OBJDIR)/c/src/media/landing_detector.o $(APRILTAG_OBJECTS)
+$(SITL_TARGET): $(SITL_OBJDIR)/c/src/media/landing.o $(SITL_OBJDIR)/c/src/media/landing_detector.o $(APRILTAG_OBJECTS)
+endif
+landing-test: build/tests/test_landing
+	./$<
+build/tests/test_landing: tests/test_landing.cpp tests/test_media_backend.h src/media/landing.cpp $(LANDING_CORE) include/camera_app/landing.h $(APRILTAG_OBJECTS)
+	mkdir -p $(@D)
+	$(HOST_CXX) $(LANDING_TEST_FLAGS) $(APRILTAG_FLAGS) $(filter %.cpp %.o,$^) -o $@ -lpthread -lm
+else
+landing-test: landing-stub-test
+endif
+
+# Relink when switching feature mode even if the other mode's objects are older.
+ifeq ($(CAMERA_BACKEND),z1mini)
+SITL_LANDING_STAMP := build/$(SITL_VARIANT)/landing-mode
+$(SITL_LANDING_STAMP): FORCE
+	mkdir -p $(@D)
+	@printf '%s\n' '$(if $(strip $(APRILTAG_ROOT)),$(abspath $(APRILTAG_ROOT)),disabled)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
+$(SITL_TARGET): $(SITL_LANDING_STAMP)
+endif
+ifneq ($(strip $(APRILTAG_ROOT)),)
+# Changing the dependency root also invalidates the C objects and detector headers.
+APRILTAG_ROOT_STAMP := build/host/apriltag/root
+$(APRILTAG_ROOT_STAMP): FORCE
+	mkdir -p $(@D)
+	@printf '%s\n' '$(abspath $(APRILTAG_ROOT))' > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
+$(APRILTAG_OBJECTS) build/tests/test_landing: $(APRILTAG_ROOT_STAMP)
+ifeq ($(CAMERA_BACKEND),z1mini)
+$(SITL_OBJDIR)/c/src/media/landing_detector.o: $(APRILTAG_ROOT_STAMP)
+endif
+endif
+
+-include $(SITL_OBJDIR)/c/src/media/landing.d $(SITL_OBJDIR)/c/src/media/landing_detector.d
+
+# Z1-Mini firmware uses the same detector sources, never the host C objects.
+ifeq ($(CAMERA_BACKEND),z1mini)
+Z1MINI_LANDING_STAMP := build/z1mini/landing-mode
+$(Z1MINI_LANDING_STAMP): FORCE
+	mkdir -p $(@D)
+	@printf '%s\n' '$(if $(strip $(APRILTAG_ROOT)),$(abspath $(APRILTAG_ROOT)),disabled)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
+
+ifneq ($(strip $(APRILTAG_ROOT)),)
+Z1MINI_APRILTAG_OBJECTS := $(addprefix build/z1mini/apriltag/,$(APRILTAG_SOURCES:.c=.o))
+Z1MINI_LANDING_OBJECTS := build/z1mini/c/src/media/landing.o build/z1mini/c/src/media/landing_detector.o
+OBJECTS += $(Z1MINI_LANDING_OBJECTS) $(Z1MINI_APRILTAG_OBJECTS)
+$(TARGET): $(Z1MINI_LANDING_OBJECTS) $(Z1MINI_APRILTAG_OBJECTS)
+# APC_Media's layout depends on this flag, so keep all application users consistent.
+$(filter build/z1mini/c/%.o,$(OBJECTS)): CPPFLAGS += $(APRILTAG_FLAGS)
+build/z1mini/apriltag/%.o: $(APRILTAG_ROOT)/%.c $(Z1MINI_LANDING_STAMP)
+	mkdir -p $(@D)
+	$(CC) $(filter -m% --sysroot=% -isysroot%,$(APP_CXXFLAGS)) -O2 -std=gnu11 -D_DEFAULT_SOURCE -I$(APRILTAG_ROOT) $(DEPFLAGS) -c $< -o $@
+-include $(Z1MINI_APRILTAG_OBJECTS:.o=.d) $(Z1MINI_LANDING_OBJECTS:.o=.d)
+endif
+# Rebuild on enable/disable or a dependency-root change, including a switch back.
+$(filter build/z1mini/c/%.o,$(OBJECTS)): $(Z1MINI_LANDING_STAMP)
+$(TARGET): $(Z1MINI_LANDING_STAMP)
+endif

@@ -40,6 +40,17 @@ The MT11 tools builder likewise verifies every release archive before building
 static AArch64 executables. These utility sources and build products remain
 under the ignored `build/deps` tree.
 
+`make -f tools/dev.mk apriltag` fetches the optional AprilTag library.
+`tools/bootstrap_apriltag.sh` verifies its release archive SHA-256:
+`a5f890a1406469fde4dabf92042072cac68b38db9b4aaf78316aca7c5fc2c9d8`.
+It is used only when a build sets `APRILTAG_ROOT`; default builds and release
+packages do not contain it. Firmware built with it must ship AprilTag's
+`LICENSE.md` notice to satisfy the BSD-2-Clause binary redistribution clause.
+
+| Dependency | Revision | License | Source |
+|---|---|---|---|
+| AprilTag | 3.4.3 | BSD-2-Clause | <https://github.com/AprilRobotics/apriltag> |
+
 The MT11 package also uses the reviewed binary `kernel` and `rootfs` images in
 `packaging/mt11/base`. They were extracted from the publicly distributed MT11
 V1.0.5 update and are kept separate from the GPL-3.0 project sources. The
