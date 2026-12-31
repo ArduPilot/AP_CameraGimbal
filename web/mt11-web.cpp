@@ -8475,7 +8475,8 @@ static void handle_request(int fd, const char *peer)
         goto done;
     }
 #if APCAM_TARGET == APCAM_TARGET_C13
-    if (strcmp(request.method, "GET") && strcmp(request.method, "POST")) {
+    // The recording player asks for the file length with HEAD.
+    if (strcmp(request.method, "GET") && strcmp(request.method, "HEAD") && strcmp(request.method, "POST")) {
         send_text_error(fd, 405, "Method Not Allowed", "Unsupported HTTP method", nullptr);
         goto done;
     }
