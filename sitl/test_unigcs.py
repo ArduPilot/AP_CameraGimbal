@@ -262,7 +262,8 @@ def main():
         yaw,pitch = struct.unpack_from('<hh',public_request(public,22,0x0d))
         _,pitch,yaw = transform(TARGETS[args.backend], 'feedback', args.orientation == 'inverted',
                                 (0,pitch/10,yaw/10))
-        return yaw*10,pitch*10
+        # The wire carries whole tenths of a degree; drop float noise from the conversion.
+        return round(yaw*10),round(pitch*10)
     camera = args.camera.resolve()
     script = Path(__file__).with_name('gimbal_sim.py')
     with tempfile.TemporaryDirectory(prefix='unigcs-test-') as directory:
@@ -371,8 +372,9 @@ def main():
                     # A client can share the camera's UART address.
                     diagnostics = Client(ports['private'], 0x2c)
                     with diagnostics.sock:
-                        assert diagnostics.request(0x78, b'\x00', 0x2e, 0x11) == bytes(3)
-                        assert len(diagnostics.request(0x79, b'', 0x2e, 0x11)) == 38
+                        if args.backend == 'zr10':  # SIYI's A8 gimbal firmware answers neither
+                            assert diagnostics.request(0x78, b'\x00', 0x2e, 0x11) == bytes(3)
+                            assert len(diagnostics.request(0x79, b'', 0x2e, 0x11)) == 38
                         assert diagnostics.request(0x9a, bytes(2), 0x2e, 0x11) == b'\x01'
                         try:
                             diagnostics.reply(0x9a, 0x2e, timeout=.5)

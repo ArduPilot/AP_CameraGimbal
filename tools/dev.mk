@@ -136,6 +136,14 @@ ardupilot-siyi-test:
 ardupilot-mavlink-test:
 	+tests/run_ardupilot_mavlink_test.sh
 
+# Web status, settings and motion with a simulated MCU which speaks the replacement
+# firmware's messages, and with the stock simulator. Not the replacement controller.
+.PHONY: gimbal-mcu-web-test
+gimbal-mcu-web-test:
+	$(MAKE) -C camera_app gimbal-mcu-link-test
+	$(MAKE) sitl CAMERA=a8
+	python3 sitl/test_gimbal_mcu_web.py build/a8-sitl
+
 ardupilot-optical-flow-test:
 	+tests/run_ardupilot_optical_flow_test.sh
 
@@ -684,3 +692,162 @@ c13-ssh: c13-toolchain-check
 build/c13/c13-overlay: tools/c13_overlay.c | c13-toolchain-check
 	@mkdir -p $(@D)
 	$(C13_UCLIBC_PREFIX)gcc -std=gnu11 -Os -Wall -Wextra -Werror -s -o $@ $< -ldl
+
+# The controller and its interrupts on an emulated Cortex-M4. By hand, see gimbal_mcu/sim/renode/README.md.
+.PHONY: gimbal-mcu-renode-test
+gimbal-mcu-renode-test:
+	python3 -B gimbal_mcu/sim/renode/run.py
+
+# Standalone, host-only controller tests. Never linked into a camera release.
+.PHONY: gimbal-mcu-test
+gimbal-mcu-test: build/gimbal_mcu/axis_pid.so build/gimbal_mcu/controller_sim_a8.so
+	python3 -B -m unittest -v gimbal_mcu.test_simulation
+
+# SIYI A8 Mini board port, run offline against the captured factory firmware (A8_DUMP).
+# Needs Unicorn 2 in GIMBAL_MCU_PYTHON and the Arm GCC 10 toolchain. Independent cases run
+# in parallel. CASE="motor stalls" selects by substring.
+GIMBAL_MCU_PYTHON ?= python3
+.PHONY: gimbal-mcu-port gimbal-mcu-port-test gimbal-mcu-port-bench-motors
+gimbal-mcu-port:
+	$(MAKE) -f gimbal_mcu/boards/siyi_a8/build.mk OUT=build/siyi_a8/locked
+
+# BENCH ONLY: can drive the motors, once a debugger opens the gate. The loader refuses it.
+# Built only after its motor registers have been compared with stock again.
+gimbal-mcu-port-bench-motors:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/suite.py --results build/siyi_a8/bench-results.json \
+		motor-equal motor-one-writer
+	$(MAKE) -f gimbal_mcu/boards/siyi_a8/build.mk OUT=build/siyi_a8/bench-motors DEFINES="-DSIYI_A8_MOTOR_UNLOCK=1"
+
+gimbal-mcu-port-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/suite.py $(CASE)
+
+# Cases of the second review, and the gaps that it named.
+.PHONY: gimbal-mcu-port-review-test
+gimbal-mcu-port-review-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/review2.py
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/joined.py
+
+# USB port of the A8 image against the original loader and stock application. Also needs the
+# vendor's 0.4.12 image (A8_VENDOR_0412). Exits 2 if anything could not be run.
+.PHONY: gimbal-mcu-usbdev-test
+gimbal-mcu-usbdev-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/usb_suite.py $(CASE); first=$$?; \
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/usb_review.py $(CASE) && exit $$first
+
+# Findings of the independent link review, each a case. CASE=name runs one.
+.PHONY: gimbal-mcu-links-review-test
+gimbal-mcu-links-review-test:
+	gimbal_mcu/tests/run_review_links.sh $(CASE)
+
+# Real ArduPilot SITL and the real camera application with our links, controller and a synthetic gimbal.
+# ARDUCOPTER names a SITL binary with Tools/autotest/default_params/copter.parm beside it. Each CASE is independent.
+.PHONY: gimbal-mcu-ardupilot-test
+gimbal-mcu-ardupilot-test: build/gimbal_mcu/sitl/sitl_gimbal
+	@test -x "$(ARDUCOPTER)" || { echo "BLOCKED: set ARDUCOPTER to a SITL arducopter" >&2; exit 3; }
+	$(MAKE) sitl CAMERA=a8
+	python3 -B tests/test_ardupilot_gimbal_mcu.py $(ARDUCOPTER) $< build/a8-sitl build/gimbal_mcu/sitl/runs $(CASE)
+
+SITL_GIMBAL_SOURCES := $(addprefix gimbal_mcu/,sim/sitl_gimbal.cpp sim/gimbal_plant.cpp boards/sim_a8_voltage/profile.cpp) $(wildcard gimbal_mcu/protocols/*.cpp) \
+	$(filter-out %/pid_min.cpp %/servo_min.cpp,$(wildcard gimbal_mcu/core/*.cpp))
+build/gimbal_mcu/sitl/sitl_gimbal: $(SITL_GIMBAL_SOURCES) $(wildcard gimbal_mcu/*/*.h include/apcam/*.h)
+	@mkdir -p $(@D)
+	flags=$$(python3 -B -m gimbal_mcu.sim.mujoco_build) && \
+	$(CXX) -std=gnu++17 -O2 -Wall -Wextra -Werror -Iinclude -DGIMBAL_ALGORITHM_PID_VOLTAGE $(SITL_GIMBAL_SOURCES) $$flags -o $@
+
+.PHONY: gimbal-mcu-protocol-test
+gimbal-mcu-protocol-test:
+	gimbal_mcu/tests/run_protocol_tests.sh
+
+build/gimbal_mcu/axis_pid.so: gimbal_mcu/sim/axis_pid_abi.cpp gimbal_mcu/core/axis_pid.h
+	@mkdir -p $(@D)
+	$(CXX) -std=gnu++17 -O2 -Wall -Wextra -Werror -fPIC -shared $< -o $@
+
+GIMBAL_SIM_SOURCES := $(addprefix gimbal_mcu/,core/controller.cpp core/profile.cpp core/trajectory.cpp core/monitor.cpp \
+	core/pid_min.cpp boards/sim_a8/profile.cpp sim/controller_abi.cpp)
+build/gimbal_mcu/controller_sim_a8.so: $(GIMBAL_SIM_SOURCES) $(wildcard gimbal_mcu/*.h gimbal_mcu/core/*.h gimbal_mcu/boards/sim_a8/*.h)
+	@mkdir -p $(@D)
+	$(CXX) -std=gnu++17 -fno-exceptions -fno-rtti -fno-math-errno -DGIMBAL_ALGORITHM_PID_MIN -O2 -Wall -Wextra -Werror \
+		-fPIC -shared $(GIMBAL_SIM_SOURCES) -lm -o $@
+
+# Each target writes build/gimbal_mcu/<run_id>/<task>/report.json. Set GIMBAL_RUN_ID to choose the run.
+.PHONY: gimbal-mcu-core-test gimbal-mcu-profiles-test gimbal-mcu-closed-loop-test
+gimbal-mcu-core-test:
+	python3 -B -m gimbal_mcu.tests.run_task core
+
+gimbal-mcu-profiles-test:
+	python3 -B -m gimbal_mcu.tests.run_task profiles
+
+gimbal-mcu-closed-loop-test: build/gimbal_mcu/axis_pid.so build/gimbal_mcu/controller_sim_a8.so
+	python3 -B -m gimbal_mcu.tests.run_task closed-loop
+
+# One case per defect the review found, random sequences against a model of the specification,
+# and random profiles and drive failures against invariants. All three algorithms.
+.PHONY: gimbal-mcu-review-test
+gimbal-mcu-review-test:
+	python3 -B -m gimbal_mcu.tests.review.run findings
+	python3 -B -m gimbal_mcu.tests.review.differential 0 1500
+	python3 -B -m gimbal_mcu.tests.review.run fuzz 0 3000
+
+# The simulated gimbal against formulas, energy and momentum. Needs MuJoCo, see gimbal_mcu/README.md.
+.PHONY: gimbal-mcu-plant-test
+gimbal-mcu-plant-test:
+	python3 -B -m gimbal_mcu.tests.run_plant
+
+# Estimator, kinematics and stabilising control, compared with the stock control task.
+.PHONY: gimbal-mcu-stabiliser-test
+gimbal-mcu-stabiliser-test:
+	python3 -B -m gimbal_mcu.tests.run_stabiliser
+
+# The USB page, without hardware. The second needs Playwright.
+.PHONY: gimbal-mcu-ui-test
+gimbal-mcu-ui-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/tools/test_a8_ui.py
+	GIMBAL_MCU_PYTHON=$(GIMBAL_MCU_PYTHON) python3 -B gimbal_mcu/tools/test_a8_ui_page.py
+
+# A8 USB install tool, against the original loader and stock applications in Unicorn 2.
+# Exits nonzero while anything in gimbal_mcu/tests/updater_gate.py was not run.
+.PHONY: gimbal-mcu-updater-test
+gimbal-mcu-updater-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/tests/updater_gate.py
+
+# Motor-locked bench package for the A8 gimbal MCU, from the committed sources, in
+# build/a8-mcu-bench. The test builds it, then runs the real tools, the original loader and both
+# stock applications in Unicorn 2, and the serial code on pseudo-terminals. It never opens a real
+# port. Needs A8_DUMP and A8_VENDOR_0412 as above. Exits nonzero while anything was not run,
+# which includes everything that only hardware can show.
+# The package builder also needs A8_MCU_IMAGE, to keep that unit's calibration out of the package.
+# The install test follows both documents as an owner would, with the same package.
+# The first hardware test: reads the sensors from RAM. See gimbal_mcu/docs/ram-probe.md.
+.PHONY: gimbal-mcu-ram-probe gimbal-mcu-ram-probe-test gimbal-mcu-ram-probe-tool-test
+gimbal-mcu-ram-probe:
+	$(MAKE) -f gimbal_mcu/boards/siyi_a8/ram_probe/build.mk
+
+gimbal-mcu-ram-probe-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/ram_probe.py
+
+gimbal-mcu-ram-probe-tool-test:
+	python3 -B gimbal_mcu/tools/test_a8_ram_probe.py
+
+# Writes flash pages from RAM, for tools/a8_swd_flash.py. See gimbal_mcu/docs/swd-restore.md. The tests use a
+# pretended OpenOCD and never open USB. All but the first need A8_MCU_IMAGE.
+.PHONY: gimbal-mcu-flash-writer gimbal-mcu-flash-writer-test gimbal-mcu-swd-flash-test
+gimbal-mcu-flash-writer:
+	$(MAKE) -f gimbal_mcu/boards/siyi_a8/flash_writer/build.mk
+
+gimbal-mcu-flash-writer-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/swd_flash.py program
+
+SWD_FLASH_PARTS ?= refusals work cuts
+gimbal-mcu-swd-flash-test:
+	set -e; for part in $(SWD_FLASH_PARTS); do \
+		$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/swd_flash.py $$part $(SWD_FLASH_CUTS); done
+
+.PHONY: gimbal-mcu-bench-package gimbal-mcu-bench-test gimbal-mcu-install-test
+gimbal-mcu-install-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/tools/test_a8_walkthrough.py $(CASE)
+
+gimbal-mcu-bench-package:
+	python3 -B gimbal_mcu/tools/a8_bench_package.py
+
+gimbal-mcu-bench-test:
+	$(GIMBAL_MCU_PYTHON) -B gimbal_mcu/boards/siyi_a8/tests/bench_suite.py $(CASE)

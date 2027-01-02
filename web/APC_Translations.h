@@ -206,6 +206,13 @@ enum string_id {
     S_CAL_ERROR,
     S_GYRO_TEMP,
     S_GYRO_BUTTON,
+    S_GYRO_HEATER_OFF,
+    S_GYRO_HEATER_WARMING,
+    S_GYRO_HEATER_NO_RISE,
+    S_GYRO_HEATER_HOLDING,
+    S_GYRO_HEATER_OUTSIDE,
+    S_GYRO_TEMP_STOCK,
+    S_GYRO_UNSUPPORTED,
     S_GYRO_PROMPT,
     S_GYRO_RUNNING,
     S_GYRO_SAVED,
@@ -508,6 +515,7 @@ enum string_id {
     S_STATUS_LOAD,
     S_STATUS_SOC_TEMPERATURE,
     S_STATUS_SOC_VALUE,
+    S_STATUS_SOC_NO_READING,
     S_STATUS_MEMORY,
     S_STATUS_MEMORY_VALUE,
     S_STATUS_IPV4,
@@ -619,6 +627,51 @@ enum string_id {
     S_JS_MANUAL_ENABLED,
     S_JS_MANUAL_DISABLED,
     S_JS_ATTITUDE_LABEL,
+    S_GIMBAL_HEADING,
+    S_GIMBAL_VERSION,
+    S_GIMBAL_MODE,
+    S_GIMBAL_OWNER,
+    S_GIMBAL_POSE,
+    S_GIMBAL_HEALTH,
+    S_GIMBAL_FAULTS,
+    S_GIMBAL_FRESHNESS,
+    S_GIMBAL_POSE_FORMAT,
+    S_GIMBAL_UNAVAILABLE,
+    S_GIMBAL_STALE,
+    S_GIMBAL_FRESH,
+    S_GIMBAL_NONE,
+    S_GIMBAL_SETTINGS,
+    S_GIMBAL_SETTINGS_HELP,
+    S_GIMBAL_SAVE,
+    S_GIMBAL_SAVING,
+    S_GIMBAL_SAVED,
+    S_GIMBAL_DEFAULT,
+    S_GIMBAL_READ_ONLY,
+    S_GIMBAL_INVALID,
+    S_GIMBAL_E_UNAVAILABLE,
+    S_GIMBAL_E_STALE,
+    S_GIMBAL_E_MISMATCH,
+    S_GIMBAL_E_NO_ANSWER,
+    S_GIMBAL_E_UNKNOWN,
+    S_GIMBAL_E_RANGE,
+    S_GIMBAL_E_VALUE,
+    S_GIMBAL_E_READ_ONLY,
+    S_GIMBAL_E_BUSY,
+    S_GIMBAL_E_REUSED,
+    S_GIMBAL_E_NOT_SAVED,
+    S_GIMBAL_E_REQUEST,
+    S_GIMBAL_E_OWNED,
+    S_GIMBAL_E_INACTIVE,
+    S_GIMBAL_E_MOTION_STALE,
+    S_GIMBAL_LATCHED,
+    S_GIMBAL_OFF,
+    S_GIMBAL_OFF_HELP,
+    S_GIMBAL_OFF_SENDING,
+    S_GIMBAL_OFF_DONE,
+    S_GIMBAL_OFF_STOCK,
+    S_GIMBAL_OFF_LOST,
+    S_GIMBAL_OFF_NO_ANSWER,
+    S_GIMBAL_OFF_PENDING,
     S_JS_LIVE_ATTITUDE,
     S_JS_ATTITUDE_FAILED,
     S_TITLE_USERS,
@@ -1100,6 +1153,13 @@ static constexpr Translations translations = [] {
     result[S_CAL_LOAD] = {"Load calibration file", "加载标定文件", "較正ファイルを読み込む"};
     result[S_CAL_CLEAR] = {"Clear", "清除", "クリア"};
     result[S_GYRO_TEMP] = {"Gyro temperature", "陀螺仪温度", "ジャイロ温度"};
+    result[S_GYRO_HEATER_OFF] = {"heater inactive", "加热器未工作", "ヒーター停止中"};
+    result[S_GYRO_HEATER_WARMING] = {"heater warming", "加热器升温中", "ヒーター加熱中"};
+    result[S_GYRO_HEATER_NO_RISE] = {"heater on, but no temperature rise", "加热器已开启，但温度未上升", "ヒーター作動中ですが温度が上がりません"};
+    result[S_GYRO_HEATER_HOLDING] = {"heater holding", "加热器保温中", "ヒーター保温中"};
+    result[S_GYRO_HEATER_OUTSIDE] = {"temperature outside the heater band", "温度超出加热器控制范围", "温度がヒーターの制御範囲外です"};
+    result[S_GYRO_TEMP_STOCK] = {": SIYI's A8 gimbal firmware did not send it", "：SIYI A8 云台固件未发送此数据", "：SIYI A8 のジンバルファームウェアから届いていません"};
+    result[S_GYRO_UNSUPPORTED] = {"This gimbal firmware has no gyro calibration. Nothing was changed.", "此云台固件不支持陀螺仪校准，未作任何更改。", "このジンバルのファームウェアにジャイロ校正はありません。何も変更していません。"};
     result[S_GYRO_BUTTON] = {"Calibrate Gyro", "校准陀螺仪", "ジャイロを校正"};
     result[S_GYRO_PROMPT] = {"Disarm and keep the camera completely still. The gimbal will go limp, save new gyro offsets and re-enable its motors. Keep the axes clear. Start calibration?", "请先解除武装并保持相机完全静止。云台将松开，保存新的陀螺仪偏移量，然后重新启用电机。请保持各轴周围无障碍物。开始校准？", "機体をディスアームし、カメラを静止させてください。ジンバルの力が抜け、ジャイロ補正値の保存後にモーターが再起動します。軸の周囲を空けてください。校正を開始しますか？"};
     result[S_GYRO_RUNNING] = {"Calibrating gyro. Keep the camera still.", "正在校准陀螺仪。请保持相机静止。", "ジャイロ校正中。カメラを動かさないでください。"};
@@ -1412,6 +1472,7 @@ static constexpr Translations translations = [] {
 #else
     result[S_STATUS_SOC_VALUE] = {"%.*f &deg;C", "%.*f &deg;C", "%.*f &deg;C"};
 #endif
+    result[S_STATUS_SOC_NO_READING] = {": the camera's Linux gave no valid reading", "：相机的 Linux 未提供有效读数", "：カメラの Linux から有効な値を取得できません"};
     result[S_STATUS_MEMORY] = {"Memory", "内存", "メモリ"};
     result[S_STATUS_MEMORY_VALUE] = {"%ld MiB available / %ld MiB", "可用 %ld MiB / 共 %ld MiB", "空き %ld MiB / 合計 %ld MiB"};
     result[S_STATUS_IPV4] = {"IPv4", "IPv4", "IPv4"};
@@ -1527,6 +1588,51 @@ static constexpr Translations translations = [] {
     result[S_JS_MANUAL_ENABLED] = {"Manual control enabled.", "手动控制已启用。", "手動操作を有効にしました。"};
     result[S_JS_MANUAL_DISABLED] = {"Manual control disabled.", "手动控制已禁用。", "手動操作を無効にしました。"};
     result[S_JS_ATTITUDE_LABEL] = {"Gimbal roll %s degrees, pitch %s degrees, yaw %s degrees", "云台横滚 %s 度，俯仰 %s 度，偏航 %s 度", "ジンバルのロール %s 度、ピッチ %s 度、ヨー %s 度"};
+    result[S_GIMBAL_HEADING] = {"Gimbal controller", "云台控制器", "ジンバルコントローラー"};
+    result[S_GIMBAL_VERSION] = {"Gimbal firmware", "云台固件", "ジンバルのファームウェア"};
+    result[S_GIMBAL_MODE] = {"Mode", "模式", "モード"};
+    result[S_GIMBAL_OWNER] = {"Control owner", "控制方", "制御元"};
+    result[S_GIMBAL_POSE] = {"Measured pose", "实测姿态", "計測姿勢"};
+    result[S_GIMBAL_HEALTH] = {"Health", "健康状态", "状態"};
+    result[S_GIMBAL_FAULTS] = {"Faults", "故障", "障害"};
+    result[S_GIMBAL_FRESHNESS] = {"Readings", "读数", "計測値"};
+    result[S_GIMBAL_POSE_FORMAT] = {"Roll %s°, pitch %s°, yaw %s°", "横滚 %s°，俯仰 %s°，偏航 %s°", "ロール %s°、ピッチ %s°、ヨー %s°"};
+    result[S_GIMBAL_UNAVAILABLE] = {"Unavailable", "不可用", "取得できません"};
+    result[S_GIMBAL_STALE] = {"stale", "已过期", "古い値"};
+    result[S_GIMBAL_FRESH] = {"current", "最新", "最新"};
+    result[S_GIMBAL_NONE] = {"none", "无", "なし"};
+    result[S_GIMBAL_SETTINGS] = {"Gimbal controller settings", "云台控制器设置", "ジンバルコントローラーの設定"};
+    result[S_GIMBAL_SETTINGS_HELP] = {"Stored in the gimbal and read back after saving. Saving never arms or moves the gimbal.", "保存在云台中，保存后会重新读取确认。保存不会启动或移动云台。", "ジンバルに保存され、保存後に読み戻して確認します。保存してもジンバルは起動も動作もしません。"};
+    result[S_GIMBAL_SAVE] = {"Save", "保存", "保存"};
+    result[S_GIMBAL_SAVING] = {"Saving…", "正在保存…", "保存中…"};
+    result[S_GIMBAL_SAVED] = {"Saved and read back:", "已保存并确认：", "保存して確認しました:"};
+    result[S_GIMBAL_DEFAULT] = {"default", "默认", "初期値"};
+    result[S_GIMBAL_READ_ONLY] = {"read only", "只读", "読み取り専用"};
+    result[S_GIMBAL_INVALID] = {"Enter a value within the limits.", "请输入范围内的值。", "範囲内の値を入力してください。"};
+    result[S_GIMBAL_E_UNAVAILABLE] = {"This gimbal firmware does not offer settings.", "此云台固件不提供设置。", "このジンバルのファームウェアには設定機能がありません。"};
+    result[S_GIMBAL_E_MISMATCH] = {"The gimbal and camera firmware do not match. Install both from the same release.", "云台固件与相机固件不匹配。请安装同一版本的两个固件。", "ジンバルとカメラのファームウェアが一致しません。同じリリースの両方をインストールしてください。"};
+    result[S_GIMBAL_E_STALE] = {"The gimbal stopped reporting. Check its connection and try again.", "云台已停止报告。请检查连接后重试。", "ジンバルからの通知が止まっています。接続を確認して再試行してください。"};
+    result[S_GIMBAL_E_NO_ANSWER] = {"The gimbal did not confirm. Read the setting before changing it again.", "云台未确认。再次更改前请先读取该设置。", "ジンバルが確認応答を返しませんでした。再変更の前に設定を読み直してください。"};
+    result[S_GIMBAL_E_UNKNOWN] = {"The gimbal has no such setting.", "云台没有此设置。", "ジンバルにその設定はありません。"};
+    result[S_GIMBAL_E_RANGE] = {"The value is outside the allowed range. Nothing was changed.", "数值超出允许范围，未作更改。", "値が許容範囲外です。変更していません。"};
+    result[S_GIMBAL_E_VALUE] = {"The value is not valid for this setting. Nothing was changed.", "数值对此设置无效，未作更改。", "この設定には使えない値です。変更していません。"};
+    result[S_GIMBAL_E_READ_ONLY] = {"This setting is read only.", "此设置为只读。", "この設定は読み取り専用です。"};
+    result[S_GIMBAL_E_BUSY] = {"The gimbal is busy or moving. Nothing was changed.", "云台正忙或正在移动，未作更改。", "ジンバルが使用中または動作中です。変更していません。"};
+    result[S_GIMBAL_E_REUSED] = {"This request number was already used for another change.", "此请求编号已用于其他更改。", "このリクエスト番号は別の変更で使用済みです。"};
+    result[S_GIMBAL_E_NOT_SAVED] = {"The gimbal did not keep the new value.", "云台未保存新值。", "ジンバルは新しい値を保存しませんでした。"};
+    result[S_GIMBAL_E_REQUEST] = {"The request needs a name, a value and a request number from 1 to 4294967295.", "请求需要名称、数值和 1 到 4294967295 的请求编号。", "リクエストには名前、値、1～4294967295 のリクエスト番号が必要です。"};
+    result[S_GIMBAL_E_OWNED] = {"Another controller is moving the gimbal. Try again once it lets go.", "其他控制方正在控制云台，请在其释放后重试。", "別の制御元がジンバルを操作中です。解放後に再試行してください。"};
+    result[S_GIMBAL_E_INACTIVE] = {"The gimbal is not active, so it was not moved. See the Status page.", "云台未激活，因此没有移动。请查看状态页面。", "ジンバルが有効でないため動かしていません。ステータスページを確認してください。"};
+    result[S_GIMBAL_E_MOTION_STALE] = {"The gimbal stopped reporting, so it was not moved.", "云台已停止报告，因此没有移动。", "ジンバルからの通知が止まっているため動かしていません。"};
+    result[S_GIMBAL_OFF] = {"Motors off", "关闭电机", "モーターを切る"};
+    result[S_GIMBAL_LATCHED] = {"Motors off until the power is switched off and on", "电机已关闭，断电并重新上电后才能启动", "モーターは電源を入れ直すまで停止したままです"};
+    result[S_GIMBAL_OFF_HELP] = {"Releases the gimbal motors at once, whoever is in control. The camera may drop. They stay off until the power is switched off and on.", "立即释放云台电机，无论由谁控制。相机可能会下垂。断电并重新上电之前，电机保持关闭。", "制御元にかかわらず、ジンバルのモーターを直ちに切ります。カメラが下がることがあります。電源を入れ直すまで停止したままです。"};
+    result[S_GIMBAL_OFF_SENDING] = {"Waiting for the gimbal to confirm…", "正在等待云台确认…", "ジンバルの確認応答を待っています…"};
+    result[S_GIMBAL_OFF_DONE] = {"The gimbal confirmed that its motors are off:", "云台已确认电机关闭：", "ジンバルがモーターの停止を確認しました:"};
+    result[S_GIMBAL_OFF_STOCK] = {"SIYI's own gimbal firmware cannot switch its motors off from here.", "SIYI 原厂云台固件无法在此关闭电机。", "SIYI 純正のジンバルファームウェアでは、ここからモーターを切れません。"};
+    result[S_GIMBAL_OFF_LOST] = {"The link to the gimbal is lost. Its motors may still be on.", "与云台的连接已断开，电机可能仍在运行。", "ジンバルとの接続が切れています。モーターはまだ動作している可能性があります。"};
+    result[S_GIMBAL_OFF_NO_ANSWER] = {"The gimbal did not confirm. Its motors may still be on. Press again.", "云台未确认，电机可能仍在运行。请再按一次。", "ジンバルが確認応答を返しませんでした。モーターはまだ動作している可能性があります。もう一度押してください。"};
+    result[S_GIMBAL_OFF_PENDING] = {"Another request to switch the motors off is still waiting for the gimbal.", "另一个关闭电机的请求仍在等待云台确认。", "別のモーター停止要求がジンバルの応答を待っています。"};
     result[S_JS_LIVE_ATTITUDE] = {"Live attitude · 4 Hz", "实时姿态 · 4 Hz", "姿勢のリアルタイム表示 · 4 Hz"};
     result[S_JS_ATTITUDE_FAILED] = {"Attitude update failed: ", "姿态更新失败：", "姿勢の更新に失敗しました: "};
     result[S_TITLE_USERS] = {"%s users", "%s 用户", "%s ユーザー"};

@@ -1,0 +1,93 @@
+# The SIYI A8 Mini as simulated. Every value is INVENTED until one is fitted to a recording.
+# Read by sim/plant_file.h. Units are in the names: kg m^2 for inertia and products of inertia, per root Hz for densities.
+# Axes: x right, y forward, z up. The bodies are taken about the point where the three axes meet.
+# A limit, cable, offset or density of 0 is off.
+torque_nm_per_v.roll       0.003
+torque_nm_per_v.pitch      0.003
+torque_nm_per_v.yaw        0.003
+
+back_emf_nms.roll          6e-05
+back_emf_nms.pitch         6e-05
+back_emf_nms.yaw           6e-05
+winding_s                  0.0002
+voltage_limit_v            0
+
+torque_limit_nm.roll       0
+torque_limit_nm.pitch      0
+torque_limit_nm.yaw        0
+
+coulomb_nm.roll            0.0004
+coulomb_nm.pitch           0.0004
+coulomb_nm.yaw             0.0004
+
+viscous_nms.roll           1e-05
+viscous_nms.pitch          1e-05
+viscous_nms.yaw            1e-05
+
+cable_nm_per_rad.roll      0
+cable_nm_per_rad.pitch     0
+cable_nm_per_rad.yaw       0
+
+cable_rest_rad.roll        0
+cable_rest_rad.pitch       0
+cable_rest_rad.yaw         0
+
+camera_inertia.x           1.5e-05
+camera_inertia.y           1.5e-05
+camera_inertia.z           1.5e-05
+
+camera_product.xy          0
+camera_product.xz          0
+camera_product.yz          0
+
+camera_moment_kgm.x        5e-06
+camera_moment_kgm.y        2e-05
+camera_moment_kgm.z        1e-05
+
+roll_frame_inertia.x       1e-05
+roll_frame_inertia.y       1e-05
+roll_frame_inertia.z       1e-05
+
+roll_frame_product.xy      0
+roll_frame_product.xz      0
+roll_frame_product.yz      0
+
+roll_frame_moment_kgm.x    0
+roll_frame_moment_kgm.y    0
+roll_frame_moment_kgm.z    0
+
+yaw_frame_inertia.x        1e-05
+yaw_frame_inertia.y        1e-05
+yaw_frame_inertia.z        1e-05
+
+yaw_frame_product.xy       0
+yaw_frame_product.xz       0
+yaw_frame_product.yz       0
+
+yaw_frame_moment_kgm.x     0
+yaw_frame_moment_kgm.y     0
+yaw_frame_moment_kgm.z     0
+stop_low_rad.roll          -0.7
+stop_high_rad.roll         0.7
+stop_low_rad.pitch         -2.4
+stop_high_rad.pitch        0.9
+stop_low_rad.yaw           -2.9
+stop_high_rad.yaw          2.9
+
+imu_offset_m.x             0
+imu_offset_m.y             0
+imu_offset_m.z             0
+gyro_noise_degs            0.08
+accel_noise_g              0.003
+gyro_noise_density         0
+accel_noise_density        0
+
+gyro_bias_degs.x           0.1
+gyro_bias_degs.y           -0.1
+gyro_bias_degs.z           0.05
+
+encoder_error_rad.roll     0
+encoder_error_rad.pitch    0
+encoder_error_rad.yaw      0
+demand_delay_ticks         1
+imu_delay_ticks            1
