@@ -118,6 +118,10 @@ jobs:
           web/tests/test_string_buffer
       - name: Test the C13 sensor web service
         run: make -C web c13-sensors-test
+      - name: Test the C13 frame pacer and settings
+        run: |
+          make -C camera_app frame-pacer-test c13-settings-test
+          make -C web c13-parameters-test c13-recording-test
       - name: Test configuration migration, IP addresses, routes and rollback
         run: |
           make -C camera_app timezone-test tests/test_config host

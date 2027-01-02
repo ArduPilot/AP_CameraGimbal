@@ -265,8 +265,12 @@
       }
       if (field.name === 'timezone' && /[\s\x00-\x1f\x7f]/.test(field.value)) invalid(field);
     }
-    for (const name of ['proxy_host', 'network_interface', 'main_alias', 'sub_alias']) {
+    for (const name of ['proxy_host', 'network_interface']) {
       if (!/^[a-zA-Z0-9_.-]*$/.test(value(name))) invalid(get(name));
+    }
+    // One RTSP path segment; '=' allows names such as stream=1.
+    for (const name of ['main_alias', 'sub_alias']) {
+      if (!/^[a-zA-Z0-9_.=-]*$/.test(value(name))) invalid(get(name));
     }
     if (get('network_uart_device_override') && !uartDeviceOverride(value('network_uart_device_override'))) invalid(get('network_uart_device_override'));
     if (value('network_video1_uri') && !videoUri(value('network_video1_uri'))) invalid(get('network_video1_uri'));

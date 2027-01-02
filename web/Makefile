@@ -212,7 +212,9 @@ test: zt30-parameters-test tests/test_zt30_process $(HOST_TEST) $(A8_HOST_CHECK)
 	./tests/test_string_buffer
 	./tests/test_webroot
 	python3 tests/test_integration.py ./$(HOST_TEST) '$(TEST_ROOT)'
+	python3 tests/test_c13_parameters.py '$(RPI_MAVLINK)'
 	python3 tests/test_a8_upgrade.py
+	python3 tests/test_c13_recording.py '$(RPI_MAVLINK)'
 	python3 tests/test_rpi_parameters.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	python3 tests/test_google_sign_in.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
 	python3 tests/test_dropbox_sign_in.py ./$(RPI_HOST_CHECK) '$(RPI_TEST_ROOT)'
@@ -291,6 +293,14 @@ C11_MAVLINK := ../camera_app/build/mavlink/all/include
 c11-web: mt11-web.cpp ../include/apcam/c11_bundle.h gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(C11_MAVLINK)/all/mavlink.h Makefile
 	$(call progress,Linking $@)
 	$(C11_CROSS_COMPILE)g++ $(CXX_RUNTIME_FLAGS) $(WEB_CXXFLAGS) -Wno-unused-function -DAPCAM_TARGET=APCAM_TARGET_C11 -D_FILE_OFFSET_BITS=64 -I$(C11_MAVLINK) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter %.cpp,$^) -lm
+
+.PHONY: c13-parameters-test
+c13-parameters-test: generated $(RPI_MAVLINK)/all/mavlink.h
+	python3 tests/test_c13_parameters.py '$(RPI_MAVLINK)'
+
+.PHONY: c13-recording-test
+c13-recording-test: generated $(RPI_MAVLINK)/all/mavlink.h
+	python3 tests/test_c13_recording.py '$(RPI_MAVLINK)'
 
 .PHONY: c13-sensors-test
 c13-sensors-test:

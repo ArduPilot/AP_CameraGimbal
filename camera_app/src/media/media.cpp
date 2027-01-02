@@ -367,6 +367,10 @@ int APC_Media::configure(const struct ca_config *settings)
     if (_backend && settings && (settings->main_resolution != running.main_resolution ||
         settings->main_codec != running.main_codec ||
         settings->sub_codec != running.sub_codec || settings->main_bitrate_kbps != running.main_bitrate_kbps ||
+        settings->main_frame_rate != running.main_frame_rate ||
+        settings->record_bitrate_kbps != running.record_bitrate_kbps ||
+        settings->record_frame_rate != running.record_frame_rate ||
+        settings->sub_frame_rate != running.sub_frame_rate ||
         settings->sub_bitrate_kbps != running.sub_bitrate_kbps)) {
         errno = ENOTSUP;
         return -1;
@@ -619,7 +623,7 @@ float APC_Media::hfov(bool thermal) const
 { return _backend ? _backend->hfov(thermal) : NAN; }
 float APC_Media::lens_zoom_command(enum ca_media_lens lens) const
 {
-    if (_backend && (_camera.has_independent_lens_zoom() || APCAM_TARGET == APCAM_TARGET_C11))
+    if (_backend && (_camera.has_independent_lens_zoom() || APCAM_ZOOM_IN_STEPS))
         return _backend->lens_zoom_command(lens);
     return lens_zoom(lens);
 }
@@ -627,6 +631,8 @@ float ca_media_lens_zoom_command(const ca_media *media, enum ca_media_lens lens)
 { return media ? media->lens_zoom_command(lens) : NAN; }
 void ca_media_cancel_zoom(ca_media *media)
 { if (media) media->cancel_zoom(); }
+bool APC_Media::photo_size(unsigned *width, unsigned *height) const
+{ return _backend && _backend->photo_size(width, height); }
 unsigned APC_Media::frame_rate(bool thermal) const
 { return _backend ? _backend->frame_rate(thermal) : 0; }
 int APC_Media::set_lens(enum ca_media_lens lens)
@@ -868,6 +874,8 @@ float ca_media_hfov(const struct ca_media *media, bool thermal)
 {
     return media ? media->hfov(thermal) : (NAN);
 }
+bool ca_media_photo_size(const struct ca_media *media, unsigned *width, unsigned *height)
+{ return media && media->photo_size(width, height); }
 unsigned ca_media_frame_rate(const struct ca_media *media, bool thermal)
 {
     return media ? media->frame_rate(thermal) : (0);

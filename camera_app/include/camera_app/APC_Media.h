@@ -35,6 +35,7 @@ public:
     void cancel_zoom() { if (_backend) _backend->cancel_zoom(); }
     float hfov(bool thermal) const;
     unsigned frame_rate(bool thermal) const;
+    bool photo_size(unsigned *width, unsigned *height) const;
     int set_lens(enum ca_media_lens lens);
     enum ca_media_lens lens() const;
     int set_thermal_main(bool thermal_main);

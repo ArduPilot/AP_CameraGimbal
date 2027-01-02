@@ -77,6 +77,8 @@ float ca_media_hfov(const struct ca_media *media, bool thermal);
 enum ca_cal_lens ca_media_cal_lens(const struct ca_media *media, bool thermal);
 struct ca_optics ca_media_optics(const struct ca_media *media, bool thermal);
 unsigned ca_media_frame_rate(const struct ca_media *media, bool thermal);
+// False where the photo size is a constant of the target.
+bool ca_media_photo_size(const struct ca_media *media, unsigned *width, unsigned *height);
 int ca_media_set_lens(struct ca_media *media, enum ca_media_lens lens);
 enum ca_media_lens ca_media_lens(const struct ca_media *media);
 int ca_media_set_thermal_main(struct ca_media *media, bool thermal_main);

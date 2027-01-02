@@ -46,11 +46,20 @@ void ca_config_defaults(struct ca_config *config)
 #if APCAM_HAVE_VIDEO_BITRATE
     config->main_bitrate_kbps = APCAM_DEFAULT_MAIN_BITRATE_KBPS;
 #endif
+#if APCAM_HAVE_RECORD_BITRATE
+    config->record_bitrate_kbps = APCAM_DEFAULT_RECORD_BITRATE_KBPS;
+#endif
+#if APCAM_HAVE_RECORD_FPS
+    config->record_frame_rate = APCAM_DEFAULT_RECORD_FPS;
+#endif
 #if APCAM_HAVE_SUB_BITRATE
     config->sub_bitrate_kbps = APCAM_DEFAULT_SUB_BITRATE_KBPS;
 #endif
+#if APCAM_HAVE_SUB_FRAME_RATE
+    config->sub_frame_rate = APCAM_DEFAULT_SUB_FPS;
+#endif
 #if APCAM_HAVE_VIDEO_FRAME_RATE
-    config->main_frame_rate = APCAM_FRAME_RATE;
+    config->main_frame_rate = APCAM_DEFAULT_MAIN_FPS;
 #endif
     config->orientation = (enum ca_mount_orientation)APCAM_DEFAULT_ORIENTATION;
     config->uart_protocol = CA_UART_NONE;
@@ -266,9 +275,13 @@ static int read_config(struct ca_config *config, FILE *file, bool stored,
 #if APCAM_TARGET == APCAM_TARGET_C11
             const char *setting = !strcmp(section, "mount") && !strcmp(key, "orientation") &&
                                   !strcmp(value, "auto") ? "upright" : value;
+#elif APCAM_TARGET == APCAM_TARGET_C13
+            // Older C13 configs could select 1080p; the live stream is now 720p only.
+            const char *setting = !strcmp(section, "stream.main") && !strcmp(key, "resolution") &&
+                                  !strcmp(value, "1920x1080") ? "1280x720" : value;
 #else
             const char *setting = value;
-#endif
+#endif // APCAM_TARGET
             if (stored) setting = APC_Config::stored_value(section, key, setting);
             if (seen[i] || !APC_Config::assign(parsed, *field, setting)) {
                 snprintf(error, error_size,

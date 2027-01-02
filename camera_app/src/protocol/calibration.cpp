@@ -211,6 +211,13 @@ ca_optics ca_optics_sample(ca_cal_lens lens, float nominal_hfov, uint64_t frame_
     return correct(out, lens, nominal_hfov, mapped ? &interval : nullptr);
 }
 
+ca_optics ca_optics_sample_unzoomed(ca_cal_lens lens, float nominal_hfov)
+{
+    ca_optics out = ca_optics_sample(lens, nominal_hfov, 0);
+    out.pose.zoom = 1;
+    return out;
+}
+
 ca_optics ca_optics_from_pose(ca_cal_lens lens, float nominal_hfov, const ca_metadata &raw)
 {
     ca_optics out{};

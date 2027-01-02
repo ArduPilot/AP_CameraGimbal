@@ -11,11 +11,14 @@
 #include <unistd.h>
 #include "camera_app/calibration.h"
 
+static constexpr uint64_t captured_utc_us = 1234567890123456;
+
 // the frame's field of view as an optical sample with no lens calibration
 static const ca_optics *fov(float hfov)
 {
     static ca_optics sample;
     sample = ca_optics_uncalibrated(hfov);
+    sample.utc_us = captured_utc_us;
     return &sample;
 }
 
@@ -103,6 +106,21 @@ static void check_index(const char *path, uint64_t ticks)
     free(file);
 }
 
+// A frame that waited in a queue keeps the UTC it was captured at.
+static void check_utc(const char *path)
+{
+    struct stat st;
+    assert(stat(path, &st) == 0);
+    uint8_t *file = (uint8_t*)(malloc((size_t)st.st_size));
+    int fd = open(path, O_RDONLY);
+    assert(file != NULL && fd >= 0 && read(fd, file, (size_t)st.st_size) == st.st_size);
+    close(fd);
+    char expected[48];
+    const int n = snprintf(expected, sizeof(expected), "\"utc_us\":%llu", (unsigned long long)captured_utc_us);
+    assert(memmem(file, (size_t)st.st_size, expected, (size_t)n));
+    free(file);
+}
+
 int main(int argc, char **argv)
 {
     static const uint8_t standalone_sei[] = {
@@ -170,6 +188,7 @@ int main(int argc, char **argv)
     free(data);
     /* the final access unit is written after the AUD loop counted frames;
      * with pts timing only the first sample keeps the nominal duration */
+    if (!misb) check_utc(argv[2]);
     if (!misb) check_index(argv[2], pts_timing ? 9000U + frames * 4500ULL : (frames + 1ULL) * 9000U);
     puts(pts_timing ? "PASS H.264 MP4 pts-timed sample durations" : misb ? "PASS MISB MPEG-TS and compatible fragmented-MP4 preview muxing" :
                 "PASS H.264 MP4 and fragmented-MP4 muxing");

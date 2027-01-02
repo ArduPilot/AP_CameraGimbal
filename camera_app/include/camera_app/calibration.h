@@ -12,6 +12,7 @@ struct ca_optics {
     int16_t trim_cd[3];
     uint16_t focal_e4;
     uint32_t cal_id;
+    uint64_t utc_us; // when the frame was captured; 0 for the time it is written
 };
 
 namespace ca_rotation
@@ -68,6 +69,8 @@ void ca_calibration_reload(const ca_config &config);
 float ca_correct_hfov(float nominal, unsigned focal_e4, float digital_zoom = 1);
 // nominal_hfov is the frame's uncalibrated HFOV at its actual optical and digital zoom.
 ca_optics ca_optics_sample(ca_cal_lens lens, float nominal_hfov, uint64_t frame_ms);
+// For an image the live zoom does not crop: tagged 1x.
+ca_optics ca_optics_sample_unzoomed(ca_cal_lens lens, float nominal_hfov);
 // The same correction for a raw pose the caller already holds for the image.
 ca_optics ca_optics_from_pose(ca_cal_lens lens, float nominal_hfov, const ca_metadata &raw);
 // "optics":{...} JSON member saying which lens and what calibration the pose already includes.

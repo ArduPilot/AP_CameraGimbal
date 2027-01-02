@@ -14,14 +14,14 @@
 #define APCAM_STREAM1_LENS_MASK 1
 #define APCAM_STREAM2_LENS_MASK 2
 #define APCAM_HAVE_PHOTO 1
-#define APCAM_HAVE_ZOOM 0
+#define APCAM_HAVE_ZOOM 1
 #define APCAM_NUM_RECORDING_CHANNELS 2
 #define APCAM_VENDOR_PROTOCOL APCAM_PROTOCOL_NONE
 #define APCAM_HAVE_THERMAL 0 /* The shared SIYI radiometry API is unavailable. */
 #define APCAM_HAVE_THERMAL_VIDEO 1
-#define APCAM_HAVE_LIDAR 1
+#define APCAM_HAVE_LIDAR 0 // no C13 lidar backend yet
 #define APCAM_ZOOM_NATIVE_RATE 0
-#define APCAM_ZOOM_CONTROL_MAX 1
+#define APCAM_ZOOM_CONTROL_MAX APCAM_ZOOM_MAX
 #define APCAM_WEB_CONTROL_MAVLINK 1
 #define APCAM_HAVE_OVERLAY_RECORDING_SELECT 0
 #define APCAM_HAVE_GIMBAL_RATES 0
@@ -32,9 +32,16 @@
 #define APCAM_HAVE_IMAGE_CONTROLS 1
 #define APCAM_HAVE_EXPOSURE_CONTROLS 0
 #define APCAM_HAVE_VIDEO_BITRATE 1
-#define APCAM_DEFAULT_MAIN_BITRATE_KBPS 2048
+#define APCAM_DEFAULT_MAIN_BITRATE_KBPS 3072
+#define APCAM_HAVE_VIDEO_FRAME_RATE 1
+#define APCAM_DEFAULT_MAIN_FPS 15 // the RGB live stream, every second sensor frame; REC_MAIN_FPS sets the recording rate
+#define APCAM_HAVE_RECORD_BITRATE 1
+#define APCAM_DEFAULT_RECORD_BITRATE_KBPS 8192 // the average (VBR); SkyDroid's stock rate
+#define APCAM_HAVE_RECORD_FPS 1
 #define APCAM_HAVE_SUB_BITRATE 1
 #define APCAM_DEFAULT_SUB_BITRATE_KBPS 768
+#define APCAM_HAVE_SUB_FRAME_RATE 1
+#define APCAM_DEFAULT_SUB_FPS 15 // thermal scenes change slowly; this halves its encoder load
 #define APCAM_HAVE_EXTERNAL_UART 0
 #define APCAM_HAVE_SSH_KEYS 1
 #define APCAM_HAVE_SOC_TEMPERATURE 0
@@ -57,12 +64,14 @@
 #define APCAM_LENS2_WIDTH 640
 #define APCAM_LENS2_HEIGHT 512
 #define APCAM_LENS2_OPTICAL_ZOOM_MAX 1
-#define APCAM_ZOOM_MAX 1.0f
+#define APCAM_ZOOM_MAX (2880.0f / 468) // stock's last crop step
+#define APCAM_ZOOM_IN_STEPS 1
 #define APCAM_FRAME_RATE 30
 #define APCAM_THERMAL_FRAME_RATE 30
 #define APCAM_THERMAL_STREAM_WIDTH 640
 #define APCAM_THERMAL_STREAM_HEIGHT 512
-#define APCAM_MAIN_RESOLUTIONS (APCAM_RES_MASK_720P | APCAM_RES_MASK_1080P)
+/* 1080p live view leaves too little CMA for the full-size recorder; SkyDroid's live view is 720p. */
+#define APCAM_MAIN_RESOLUTIONS APCAM_RES_MASK_720P
 #define APCAM_SUB_RESOLUTIONS 0
 #define APCAM_RECORDING_RESOLUTIONS 0
 #define APCAM_HAVE_RECORDING_RESOLUTION 0
@@ -75,8 +84,8 @@
 #define APCAM_DEFAULT_ORIENTATION 1
 #define APCAM_DEFAULT_PHOTO_SCOPE 1
 #define APCAM_DEFAULT_TIMEZONE "GMT"
-#define APCAM_DEFAULT_MAIN_ALIAS ""
-#define APCAM_DEFAULT_SUB_ALIAS ""
+#define APCAM_DEFAULT_MAIN_ALIAS "stream=1" // the stock SkyDroid RTSP names
+#define APCAM_DEFAULT_SUB_ALIAS "stream=2"
 #define APCAM_GIMBAL_PITCH_MIN -90.0f
 #define APCAM_GIMBAL_PITCH_MAX 10.0f
 #define APCAM_GIMBAL_YAW_CONTINUOUS 0
@@ -108,9 +117,11 @@
 #define WEB_HAVE_FIRMWARE_UPLOAD 1
 #define FIRMWARE_SUFFIX ".c13"
 #define FIRMWARE_PREFIX "C13-"
+#ifndef APP_DIR // a test sets both folders
 #define APP_DIR "/run/apcam"
-#define APP_LIB_DIR "/usr/lib:/oem/usr/lib:/oem/lib"
 #define APP_SELECTION_DIR "/oem/apcam-settings"
+#endif // APP_DIR
+#define APP_LIB_DIR "/usr/lib:/oem/usr/lib:/oem/lib"
 #define RUNTIME_DIR "/tmp"
 #define SESSION_PATH "/tmp/apcam-web-sessions"
 #define USER_LOCK_PATH "/tmp/apcam-web-users.lock"

@@ -37,6 +37,10 @@
 #include "camera_app/video_fov.h"
 #if APCAM_TARGET == APCAM_TARGET_C11
 #include "apcam/c11_zoom.h"
+using StepZoom = C11Zoom;
+#elif APCAM_TARGET == APCAM_TARGET_C13
+#include "apcam/c13_zoom.h"
+using StepZoom = C13Zoom;
 #endif
 
 #include <arpa/inet.h>
@@ -806,6 +810,12 @@ static void send_camera_information(struct ca_mavlink_server *server,
     // Native still capture is full-sensor; the 720p stream is separate.
     info.resolution_h = APCAM_LENS1_WIDTH;
     info.resolution_v = APCAM_LENS1_HEIGHT;
+#elif APCAM_TARGET == APCAM_TARGET_C13
+    // The capture driver sets the size, which can differ from the lens constant.
+    if (ca_media_photo_size(server->media, &width, &height)) {
+        info.resolution_h = (uint16_t)width;
+        info.resolution_v = (uint16_t)height;
+    }
 #endif
 #ifdef CAMERA_APP_ZT30_DEV
     // CAMERA_INFORMATION describes photographs; streaming dimensions belong
@@ -1139,10 +1149,10 @@ static void send_camera_fov(struct ca_mavlink_server *server, const struct route
     if (thermal) { width = APCAM_LENS3_WIDTH; height = APCAM_LENS3_HEIGHT; }
 #endif
 #endif
-#if APCAM_TARGET == APCAM_TARGET_C11
+#if APCAM_ZOOM_IN_STEPS
     const float ratio = ca_media_zoom(server->media);
-    if (ratio >= 1 && ratio <= APCAM_ZOOM_MAX) {
-        const auto crop = C11Zoom::from_ratio(ratio);
+    if (!thermal && ratio >= 1 && ratio <= APCAM_ZOOM_MAX) {
+        const auto crop = StepZoom::from_ratio(ratio);
         width = crop.width();
         height = crop.height();
     }
@@ -1883,8 +1893,8 @@ static uint8_t set_zoom(struct ca_mavlink_server *server, float type,
     if (zoom_type == 0U && isfinite(value)) {
         if (value == 0.0f) return MAV_RESULT_ACCEPTED;
         server->zoom_rate = 0.0f;
-        // Accumulate C11 steps from the request so sub-step increments at high zoom accumulate.
-        float base = APCAM_TARGET == APCAM_TARGET_C11 ? selected_zoom_command(server) : selected_zoom(server);
+        // Start from the request, or increments smaller than a crop step would never add up.
+        float base = APCAM_ZOOM_IN_STEPS ? selected_zoom_command(server) : selected_zoom(server);
         float zoom = base + (value < 0.0f ? -0.1f : 0.1f);
         if (zoom < 1.0f) zoom = 1.0f;
         if (zoom > selected_zoom_max(server)) zoom = selected_zoom_max(server);
@@ -2688,7 +2698,8 @@ static bool video_format_parameter(size_t index)
 {
     const char *name = ca_config_param_name(index);
 #if APCAM_TARGET == APCAM_TARGET_C13
-    if (!strcmp(name, "VIDEO_MAIN_KBPS") || !strcmp(name, "VIDEO_SUB_KBPS")) return true;
+    if (!strcmp(name, "VIDEO_MAIN_KBPS") || !strcmp(name, "VIDEO_SUB_KBPS") || !strcmp(name, "REC_MAIN_KBPS") || !strcmp(name, "REC_MAIN_FPS") || !strcmp(name, "VIDEO_SUB_FPS") ||
+        !strcmp(name, "VIDEO_MAIN_FPS")) return true;
 #endif
     return strcmp(name, "REC_CODEC") == 0 || strcmp(name, "REC_RESOLUTION") == 0 ||
         strcmp(name, "VIDEO_MAIN_RES") == 0 || strcmp(name, "VIDEO_SUB_RES") == 0 ||
@@ -2713,6 +2724,8 @@ static bool live_config_parameter(size_t index)
     if (video_format_parameter(index)) return false;
 #endif
     if (strcmp(name, "VIDEO_META_FMT") == 0) return false;
+    // No encoder takes a new frame rate while it runs.
+    if (strcmp(name, "VIDEO_MAIN_FPS") == 0) return false;
     // Sensor mounting is applied at capture startup, so it needs a restart.
     if (strcmp(name, "MOUNT_ORIENT") == 0) return false;
     if (strcmp(name, "CAM_PHOTOSCOPE") == 0) return true;
