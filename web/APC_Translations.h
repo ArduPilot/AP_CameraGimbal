@@ -1062,7 +1062,7 @@ static constexpr Translations translations = [] {
     result[S_P_OSD_THERMAL_FOV] = {"Thermal FOV box in RGB", "RGB 中的热成像视场框", "RGB 映像の熱画像視野枠"};
     result[S_H_OSD_THERMAL_FOV] = {"Dashed thermal field-of-view box in RGB video; follows RGB zoom. Recording overlays are controlled separately. Assumes aligned lenses; nearby objects may differ due to parallax. Applies immediately.", "RGB 视频中的热成像虚线视场框，随变焦变化。录像叠加图形可单独控制。假设镜头对齐，近距离存在视差。立即生效。", "RGB 映像にズーム連動の熱画像視野枠を表示。録画への表示は別途設定できます。光軸一致を仮定し近距離では視差があります。即時適用。"};
     result[S_P_LIDAR] = {"Lidar", "激光测距", "LiDAR"};
-    result[S_H_LIDAR] = {"When the laser rangefinder is on. Its range is logged and sent over MAVLink as DISTANCE_SENSOR. Applies on Save.", "激光测距仪的开启时机。距离会记录到日志并通过 MAVLink DISTANCE_SENSOR 发送，保存后生效。", "レーザー距離計をオンにする条件。距離はログに記録し、MAVLink の DISTANCE_SENSOR で送信します。保存時に反映します。"};
+    result[S_H_LIDAR] = {"When the laser rangefinder is on. Its range is logged and added to the video telemetry; the MT11 also sends it over MAVLink as DISTANCE_SENSOR. Applies on Save.", "激光测距仪的开启时机。距离会记录到日志并加入视频遥测；MT11 还会通过 MAVLink DISTANCE_SENSOR 发送。保存后生效。", "レーザー距離計をオンにする条件。距離はログに記録し、映像テレメトリに追加します。MT11 では MAVLink の DISTANCE_SENSOR でも送信します。保存時に反映します。"};
     result[S_P_TRACK_METHOD] = {"Tracking control method", "跟踪控制方式", "追尾制御方式"};
 #if APCAM_HAVE_PRIVATE_RATE
     result[S_H_TRACK_METHOD] = {"For geographic ROI tracking, Angle sends positions and Rate sends speeds. Private Rate uses SIYI’s private commands for speed control. Saving switches methods immediately, including in flight.", "地理 ROI 跟踪可选择角度、速率或使用 SIYI 私有指令的速率模式。保存后立即生效，飞行中也可切换。", "地理 ROI 追尾では角度、速度、または SIYI 独自の速度制御を選べます。飛行中でも保存するとすぐに切り替わります。"};
