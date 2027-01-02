@@ -189,10 +189,18 @@ bool APC_DropboxBackend::init(const ca_upload_target *t, char *error, size_t err
     if (t->api_port) _api_port = _content_port = t->api_port;
 
     char token[4352]; /* the web page accepts a token of up to 4096 characters */
-    if (!config_value(t->credentials_path, t->credentials_section, "client_secret", _secret, sizeof(_secret)))
-        _secret[0] = '\0';
-    if (!config_value(t->credentials_path, t->credentials_section, "client_id", _key, sizeof(_key)) ||
-        !config_value(t->credentials_path, t->credentials_section, "token", token, sizeof(token)) ||
+    const char *keys[] = {"client_secret", "client_id", "token"};
+    char *outs[] = {_secret, _key, token};
+    const size_t sizes[] = {sizeof(_secret), sizeof(_key), sizeof(token)};
+    int found[3];
+    bool missing;
+    if (!config_values(t->credentials_path, t->credentials_section, 3, keys, outs, sizes, found, &missing) && !missing) {
+        secure_zero(token, sizeof(token));
+        set_error(error, error_size, "Upload settings unreadable");
+        return false;
+    }
+    if (found[0] != 1) _secret[0] = '\0';
+    if (found[1] != 1 || found[2] != 1 ||
         !json_string(token, "refresh_token", _refresh_token, sizeof(_refresh_token)) || !_refresh_token[0]) {
         secure_zero(token, sizeof(token));
         set_error(error, error_size, "No Dropbox credentials saved");

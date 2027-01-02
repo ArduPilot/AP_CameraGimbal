@@ -17,6 +17,7 @@ from pymavlink import mavutil  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_gdrive as drive  # noqa: E402
 import test_dropbox as dropbox  # noqa: E402
+import test_tus as tus  # noqa: E402
 
 CREDENTIALS = ("[gdrive]\ntype = drive\nclient_id = id\nclient_secret = secret/+=\n"
                'token = {"access_token":"old","token_type":"Bearer","refresh_token":"1//refresh"}\n')
@@ -24,6 +25,33 @@ CREDENTIALS = ("[gdrive]\ntype = drive\nclient_id = id\nclient_secret = secret/+
 
 DROPBOX_CREDENTIALS = ("[dropbox]\ntype = dropbox\nclient_id = appkey\nclient_secret = app/secret+=\n"
                        'token = {"access_token":"old","token_type":"bearer","refresh_token":"refresh-tok"}\n')
+
+
+TUS_CREDENTIALS = "  [ tus \t]\ntype = tus\nurl = https://files.example.org\ntoken = apfs_testtoken\n"
+
+
+class DriveAndTus(drive.Handler, tus.Handler):
+    """One endpoint for a live change between the two services."""
+
+    def is_tus(self):
+        return "Tus-Resumable" in self.headers
+
+    def authorized(self):
+        return (tus.Handler if self.is_tus() else drive.Handler).authorized(self)
+
+    def reply(self, status, obj=None, headers=(), raw=None):
+        if self.is_tus():
+            return tus.Handler.reply(self, status, obj, raw=raw, headers=headers)
+        return drive.Handler.reply(self, status, obj, headers=headers)
+
+    def do_GET(self):
+        return (tus.Handler if self.is_tus() else drive.Handler).do_GET(self)
+
+    def do_POST(self):
+        return (tus.Handler if self.is_tus() else drive.Handler).do_POST(self)
+
+    def do_PATCH(self):
+        return (tus.Handler if self.is_tus() else drive.Handler).do_PATCH(self)
 
 
 def upload_messages(connection):
@@ -41,6 +69,12 @@ def stored_dropbox():
     """What the fake Dropbox holds: sorted "path:size" lines."""
     with dropbox.lock:
         return sorted("%s:%d" % (shown, len(data)) for shown, data, _ in dropbox.state["files"].values())
+
+
+def stored_tus():
+    """What the fake tus file server holds: sorted "folder/path/name:size" lines."""
+    with tus.lock:
+        return sorted("%s:%d" % (path, len(data)) for path, data, _ in tus.state["files"].values())
 
 
 def stored():
@@ -70,13 +104,13 @@ def heartbeat(connection, armed):
         mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED if armed else 0, 0, 4)
 
 
-def write_config(path, enable, folder="cam", service="gdrive", mode=None):
+def write_config(path, enable, folder="cam", service="gdrive", mode=None, after="keep", what="both"):
     # Replace the file so the camera app's change detection always sees it.
     temporary = path.with_suffix(".tmp")
     temporary.write_text(
         "[general]\ntimezone = UTC\n"
         "[mavlink]\nsystem_id = 1\n"
-        f"[upload]\nmode = {mode or ('disarmed' if enable else 'disabled')}\nservice = {service}\nfolder = {folder}\nscan_minutes = 1\n",
+        f"[upload]\nmode = {mode or ('disarmed' if enable else 'disabled')}\nservice = {service}\nfolder = {folder}\nscan_minutes = 1\nafter_upload = {after}\nwhat = {what}\n",
         encoding="ascii",
     )
     os.replace(temporary, path)
@@ -344,9 +378,87 @@ def main():
             process.terminate()
             process.communicate(timeout=5)
         dropbox_server.shutdown()
+
+        # And with the service set to tus, against a fake tus file server (AP_Cloud's protocol).
+        tus_directory = temporary / "tus-fixture"
+        tus_directory.mkdir()
+        tus_server, tus_cert = drive.start_server(str(tus_directory), DriveAndTus)
+        (temporary / "rclone.conf").write_text(CREDENTIALS + DROPBOX_CREDENTIALS + TUS_CREDENTIALS, encoding="ascii")
+        write_config(config, True, service="tus")
+        env["CAMERA_APP_UPLOAD_CA_FILE"] = tus_cert
+        env["CAMERA_APP_UPLOAD_TEST_ENDPOINT"] = f"localhost:{tus_server.server_address[1]}"
+        env["CAMERA_APP_MAVLINK_TCP_PORT"] = str(reserve_port())
+        ready.unlink(missing_ok=True)
+        process = subprocess.Popen(
+            [binary, "--backend", "rpi_libcam_caddx", "--config", str(config)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            wait_for("ready for tus", ready.exists, process)
+            done = wait_for("the tus scan",
+                            lambda: status(upload).get("state") == "waiting" and
+                            status(upload).get("last_success", "0") != "0" and status(upload), process, timeout=30.0)
+            assert done["files_done"] == "5" and done["last_error"] == "" and done["service"] == "tus", done
+            assert stored_tus() == ["cam/photos/a.jpg:1000", "cam/photos/b.jpg:500", "cam/photos/new.jpg:200",
+                                    "cam/photos/slow1.jpg:300", "cam/recordings/c.mp4:3000"], stored_tus()
+            # A 200 with only an echoed checksum and size must not verify an unsent file in delete mode.
+            with tus.lock:
+                tus.state["lookup_reply"] = 6
+                tus.state["echo_size"] = 1000
+            # Isolate the new photo so it is the one the delete scan tries.
+            saved_photos = temporary / "saved-photos"
+            saved_photos.mkdir()
+            for photo in (temporary / "capture").glob("*.jpg"):
+                photo.rename(saved_photos / photo.name)
+            echoed = temporary / "capture" / "echo.jpg"
+            echoed.write_bytes(b"e" * 1000)
+            finished(echoed)
+            write_config(config, True, service="tus", after="delete", what="photos")
+            time.sleep(1.5)  # allow the camera to reload the settings
+            pathlib.Path(str(ready) + ".upload-now").touch()
+            failed = wait_for("nested echo rejected", lambda: status(upload).get("state") == "backoff" and status(upload), process, timeout=30)
+            assert "not understood" in failed["last_error"] and echoed.exists(), failed
+            assert not any("echo.jpg" in entry for entry in stored_tus()), stored_tus()
+            for photo in saved_photos.glob("*.jpg"):
+                photo.rename(temporary / "capture" / photo.name)
+
+            # Start a slow Drive photo scan, then change service and request deletion while it is running.
+            # The running job uses its captured settings. The next scan uses tus without a lookup.
+            with tus.lock:
+                tus.state["lookup_reply"] = 0
+            with drive.lock:
+                drive.state["slow"] = True
+            (temporary / "rclone.conf").write_text(CREDENTIALS + TUS_CREDENTIALS + "stat_path =\n", encoding="ascii")
+            write_config(config, True, folder="switch", service="gdrive", what="photos")
+            time.sleep(1.5)
+            pathlib.Path(str(ready) + ".upload-now").touch()
+            wait_for("slow Drive scan", lambda: status(upload).get("state") == "running" and
+                     status(upload).get("service") == "gdrive", process)
+            write_config(config, True, folder="switch", service="tus", after="delete", what="photos")
+            time.sleep(1.5)
+            with drive.lock:
+                drive.state["slow"] = False
+            wait_for("Drive scan complete", lambda: status(upload).get("state") == "waiting", process, timeout=30)
+            assert echoed.exists()
+            write_config(config, True, folder="switch", service="tus", after="delete")
+            time.sleep(1.5)
+            pathlib.Path(str(ready) + ".upload-now").touch()
+            wait_for("plain tus scan", lambda: status(upload).get("state") == "waiting" and
+                     status(upload).get("service") == "tus" and
+                     "switch/photos/echo.jpg:1000" in stored_tus() and
+                     "switch/recordings/c.mp4:3000" in stored_tus(), process, timeout=30)
+            assert all((temporary / "capture" / name).exists()
+                       for name in ("a.jpg", "b.jpg", "new.jpg", "slow1.jpg", "echo.jpg"))
+            assert (temporary / "record" / "c.mp4").exists()
+            assert not status(upload)["last_error"], status(upload)
+        finally:
+            process.terminate()
+            output, _ = process.communicate(timeout=5)
+        assert output.count("stat_path is blank") == 1, output
+        tus_server.shutdown()
         server.shutdown()
     print("PASS RPi upload: startup scan, status file, stop when armed or heartbeat lost, live settings, after_disarm,\n"
-          "     media roots too long to upload turn uploads off, Dropbox as the service")
+          "     media roots too long to upload turn uploads off, Dropbox and tus as the service")
 
 
 if __name__ == "__main__":

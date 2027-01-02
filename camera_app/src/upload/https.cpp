@@ -668,11 +668,14 @@ static int send_request(ca_https *c, const ca_https_req *q, bool *head_sent, cha
     const bool has_body = q->length > 0;
     const bool wants_length = has_body || !strcmp(q->method, "POST") || !strcmp(q->method, "PUT") ||
                               !strcmp(q->method, "PATCH");
-    char length_line[48] = "";
+    char length_line[48] = "", host[300];
+    /* The Host header names the port unless it is the default one. */
+    if (c->port != 443) snprintf(host, sizeof(host), "%s:%u", c->server_name, c->port);
+    else snprintf(host, sizeof(host), "%s", c->server_name);
     if (wants_length) snprintf(length_line, sizeof(length_line), "Content-Length: %llu\r\n", (unsigned long long)q->length);
     const int n = snprintf(head, sizeof(head),
                            "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: ap-cameragimbal\r\nAccept: */*\r\n%s%s\r\n",
-                           q->method, q->path, c->server_name, length_line, q->headers ? q->headers : "");
+                           q->method, q->path, host, length_line, q->headers ? q->headers : "");
     if (n < 0 || (size_t)n >= sizeof(head)) {
         set_error(error, error_size, "request header too long");
         return CA_HTTPS_ERR_ARGS;
@@ -765,7 +768,7 @@ static int read_head(ca_https *c, char *head, size_t size, size_t *got_bytes, ch
 
 static void copy_value(char *to, size_t size, const char *from, size_t length)
 {
-    if (length >= size) length = size - 1;
+    if (length >= size) length = 0; /* too long to be right: empty, so that it is not used cut short */
     memcpy(to, from, length);
     to[length] = '\0';
 }
@@ -863,7 +866,7 @@ static int read_response(ca_https *c, const ca_https_req *q, ca_https_response *
         }
         if (status >= 100 && status < 200 && status != 101) continue; /* 100 Continue */
         resp->status = status;
-        resp->location[0] = resp->range[0] = resp->retry_after[0] = '\0';
+        resp->location[0] = resp->range[0] = resp->retry_after[0] = resp->upload_offset[0] = '\0';
         resp->body_length = 0;
         resp->truncated = false;
         if (resp->body && resp->body_capacity) resp->body[0] = '\0';
@@ -891,6 +894,8 @@ static int read_response(ca_https *c, const ca_https_req *q, ca_https_response *
                 copy_value(resp->range, sizeof(resp->range), value, value_length);
             } else if (name_length == 11 && !strncasecmp(line, "Retry-After", 11)) {
                 copy_value(resp->retry_after, sizeof(resp->retry_after), value, value_length);
+            } else if (name_length == 13 && !strncasecmp(line, "Upload-Offset", 13)) {
+                copy_value(resp->upload_offset, sizeof(resp->upload_offset), value, value_length);
             }
         }
         const bool no_body = !strcmp(q->method, "HEAD") || status == 204 || status == 304;
@@ -951,7 +956,7 @@ int ca_https_request(struct ca_https *c, const struct ca_https_req *q, struct ca
         /* The server may have closed an idle connection: try once on a new one. A
          * request with a body is only repeated if the failure came while its
          * headers were being written, since the server may have acted on the body. */
-        if (r == CA_HTTPS_ERR_IO && reused && got_bytes == 0 && (q->length == 0 || !head_sent) && attempt == 0 && !stopped(c) && !c->wait_error) {
+        if (r == CA_HTTPS_ERR_IO && reused && got_bytes == 0 && (q->length == 0 || !head_sent) && !q->no_replay && attempt == 0 && !stopped(c) && !c->wait_error) {
             if (error && error_size) error[0] = '\0';
             continue;
         }

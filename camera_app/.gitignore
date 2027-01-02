@@ -42,3 +42,4 @@ tests/test_uploader
 tests/test_https
 tests/test_gdrive
 tests/test_dropbox
+tests/test_tus

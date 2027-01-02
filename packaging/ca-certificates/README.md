@@ -2,7 +2,8 @@
 
 `cloud-roots.pem` holds the root certificates the camera's cloud uploader trusts:
 for Google (the Google Trust Services roots and the GlobalSign roots they are
-cross-signed by) and for Dropbox (DigiCert). It is a small subset of Mozilla's CA bundle (Debian's
+cross-signed by), for Dropbox (DigiCert) and for a file server using Let's Encrypt
+certificates (ISRG Root X1 and X2), such as an AP_Cloud. It is a small subset of Mozilla's CA bundle (Debian's
 `ca-certificates` package, `/usr/share/ca-certificates/mozilla`), so the
 uploader works on cameras that have no CA store of their own.
 

@@ -102,6 +102,8 @@ int main(int argc, char **argv)
     /* no credentials, no backend */
     ca_upload_target t = target(&stop, "/nonexistent/rclone.conf");
     CHECK(ca_upload_backend_create(&t, error, sizeof(error)) == NULL && strstr(error, "Dropbox credentials"));
+    t = target(&stop, g_dir.c_str());
+    CHECK(ca_upload_backend_create(&t, error, sizeof(error)) == NULL && strstr(error, "settings unreadable"));
     t = target(&stop, credentials.c_str());
     t.credentials_section = "other";
     CHECK(ca_upload_backend_create(&t, error, sizeof(error)) == NULL);

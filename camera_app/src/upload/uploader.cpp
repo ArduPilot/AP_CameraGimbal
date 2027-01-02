@@ -42,6 +42,7 @@
 #define RETRY_MS 60000U
 
 enum job_kind { JOB_PHOTOS, JOB_RECORDINGS };
+enum credentials_state { CREDENTIALS_MISSING, CREDENTIALS_PRESENT, CREDENTIALS_UNREADABLE };
 
 struct ca_uploader {
     struct ca_upload_settings settings;
@@ -51,6 +52,7 @@ struct ca_uploader {
     enum job_kind jobs[2];
     bool job_low[2]; /* free space was low when the scan started: see start_scan() */
     unsigned job_count, job_index;
+    bool scan_keep_logged; /* accessed before a job starts or by its worker */
     uint64_t next_scan, retry_at;
     bool blocked;
     bool has_armed;             /* the vehicle has been armed since power-up */
@@ -109,7 +111,7 @@ struct ca_uploader {
     uint64_t base_bytes, base_total;
     unsigned base_files, base_files_total;
     uint64_t credentials_checked; /* when the config file was last searched for the section */
-    bool credentials_found;
+    enum credentials_state credentials_found;
     std::string credentials_key; /* the file and section credentials_found is for */
 };
 
@@ -150,6 +152,7 @@ static bool is_directory(const char *path, unsigned &unreadable)
 /* What the user knows the service as, for messages. */
 static const char *service_label(const char *service)
 {
+    if (service && !strcmp(service, "tus")) return "file server";
     return service && !strcmp(service, "dropbox") ? "Dropbox" : "Google Drive";
 }
 
@@ -170,26 +173,22 @@ static bool settings_usable(const struct ca_upload_settings *s, char *reason, si
     return true;
 }
 
-/* True if the credentials file has the section the settings name (always, if none is named).
+/* Checks whether the credentials file has the section the settings name (always, if none is named).
  * The file is read at most once a second. */
-static bool credentials_present(struct ca_uploader *u, uint64_t now)
+static enum credentials_state credentials_present(struct ca_uploader *u, uint64_t now)
 {
     const struct ca_upload_settings *s = &u->settings;
-    if (!s->credentials_section[0]) return true;
+    if (!s->credentials_section[0]) return CREDENTIALS_PRESENT;
     /* What was looked up is part of the answer: another service or file starts afresh. */
     const std::string key = std::string(s->config_path) + "|" + s->credentials_section;
     if (u->credentials_checked && now - u->credentials_checked < 1000U && key == u->credentials_key) return u->credentials_found;
     u->credentials_key = key;
     u->credentials_checked = now ? now : 1;
-    u->credentials_found = false;
-    FILE *file = fopen(s->config_path, "re");
-    if (!file) return false;
-    char header[48], line[256];
-    snprintf(header, sizeof(header), "[%s]", s->credentials_section);
-    while (fgets(line, sizeof(line), file)) {
-        if (strncmp(line, header, strlen(header)) == 0) { u->credentials_found = true; break; }
-    }
-    fclose(file);
+    bool missing, found;
+    if (!config_values(s->config_path, s->credentials_section, 0, NULL, NULL, NULL, NULL, &missing, &found))
+        u->credentials_found = missing ? CREDENTIALS_MISSING : CREDENTIALS_UNREADABLE;
+    else
+        u->credentials_found = found ? CREDENTIALS_PRESENT : CREDENTIALS_MISSING;
     return u->credentials_found;
 }
 
@@ -422,15 +421,57 @@ static void collect_files(const std::string &directory, const std::string &remot
     closedir(dir);
 }
 
+/* A tus server with no file lookup (stat_path left blank) cannot confirm what it was sent, so nothing is deleted
+ * after uploading to it, whatever the setting says. */
+static bool keeps_files(const struct ca_upload_settings &s, bool &keep)
+{
+    keep = false;
+    const char *service = s.service[0] ? s.service : "gdrive";
+    if (strcmp(service, "tus") != 0) return true;
+    char stat_path[256] = "";
+    const char *key = "stat_path";
+    char *out = stat_path;
+    const size_t size = sizeof(stat_path);
+    int found;
+    bool missing;
+    if (!config_values(s.config_path, s.credentials_section[0] ? s.credentials_section : service, 1, &key, &out, &size,
+                       &found, &missing) && !missing) return false;
+    keep = found == 1 && !stat_path[0];
+    return true;
+}
+
+static void log_kept_unverified(struct ca_uploader *u, const char *service)
+{
+    if (u->scan_keep_logged) return;
+    u->scan_keep_logged = true;
+    if (!strcmp(service, "tus")) {
+        ca_log("upload: ERROR: the tus server has no file lookup (stat_path is blank), so uploads cannot be checked; "
+               "files are kept instead of deleted");
+    } else {
+        ca_log("upload: ERROR: %s cannot check what it was sent, so files are kept instead of deleted", service);
+    }
+}
+
 /* Tells one account from another without keeping anything secret: a 64-bit hash of the client ID and the
  * token saved for the service. Replacing the credentials with another account's changes it. */
 static std::string credentials_fingerprint(const char *path, const char *section)
 {
-    char id[256] = "", token[4352] = "";
-    config_value(path, section, "client_id", id, sizeof(id));
-    config_value(path, section, "token", token, sizeof(token));
+    char id[256] = "", token[4352] = "", url[256] = "", tus_path[256] = "", stat_path[256] = "";
+    /* A file server is told apart by where it is as well as by the token. */
+    const char *keys[] = {"client_id", "token", "url", "tus_path", "stat_path"};
+    char *outs[] = {id, token, url, tus_path, stat_path};
+    const size_t sizes[] = {sizeof(id), sizeof(token), sizeof(url), sizeof(tus_path), sizeof(stat_path)};
+    int found[5];
+    bool missing;
+    if (!config_values(path, section, 5, keys, outs, sizes, found, &missing) && !missing) {
+        secure_zero(token, sizeof(token));
+        return "";
+    }
+    const bool blank_stat = found[4] == 1 && !stat_path[0];
+    if (blank_stat) snprintf(stat_path, sizeof(stat_path), "-"); /* no lookup is not the default lookup */
     uint64_t hash = 1469598103934665603ULL;
-    const char *parts[3] = {id, "\n", token};
+    /* The address parts only count when there are any, so the hash of a Google Drive or Dropbox account is unchanged. */
+    const char *parts[9] = {id, "\n", token, url[0] ? "\nu" : "", url, tus_path[0] ? "\nt" : "", tus_path, stat_path[0] ? "\ns" : "", stat_path};
     for (const char *p : parts)
         for (; *p; p++) hash = (hash ^ (unsigned char)*p) * 1099511628211ULL;
     secure_zero(token, sizeof(token));
@@ -487,6 +528,7 @@ static void run_job(struct ca_uploader *u)
 {
     const struct ca_upload_settings &s = u->job.settings;
     const bool photos = u->job.kind == JOB_PHOTOS;
+    bool move = u->job.move; /* this job's own copy: the setting can be turned off below, and the main thread reads it */
     char error[sizeof(u->job_error)] = "";
     struct ca_upload_target target = {};
     target.service = s.service[0] ? s.service : "gdrive";
@@ -511,10 +553,23 @@ static void run_job(struct ca_uploader *u)
         target.server_name = getenv("CAMERA_APP_UPLOAD_TEST_NAME");
     }
 #endif
+    bool keep = false;
+    if (move && !keeps_files(s, keep)) {
+        set_text(u->job_error, sizeof(u->job_error), "Upload settings unreadable");
+        return;
+    }
+    if (move && keep) {
+        log_kept_unverified(u, target.service);
+        move = false;
+    }
     /* What needs uploading: not what the cache already has. Nothing to do means no network at all. */
     upload_cache cache;
-    cache.open(s.cache_path, target.service, s.folder,
-               credentials_fingerprint(s.config_path, target.credentials_section).c_str());
+    const std::string fingerprint = credentials_fingerprint(s.config_path, target.credentials_section);
+    if (fingerprint.empty()) {
+        set_text(u->job_error, sizeof(u->job_error), "Upload settings unreadable");
+        return;
+    }
+    cache.open(s.cache_path, target.service, s.folder, fingerprint.c_str());
     /* Deleting after the upload has to look at every file, remembered or not: one uploaded while the
      * setting was "keep" is still on this device, and is deleted once it is checked again. */
     unsigned unreadable = 0, recent = 0, active = 0, unfinished = 0, known_rejected = 0;
@@ -559,7 +614,7 @@ static void run_job(struct ca_uploader *u)
         }
         return todo;
     };
-    std::vector<file_entry> files = todo_in(photos ? s.capture_root : s.record_root, u->job.move);
+    std::vector<file_entry> files = todo_in(photos ? s.capture_root : s.record_root, move);
     const unsigned passed_over = unreadable; /* from this job's folder only, not those looked at for the plan */
     u->job_unreadable = passed_over;
     u->job_recent = recent;
@@ -590,6 +645,19 @@ static void run_job(struct ca_uploader *u)
     if (!backend) {
         set_text(u->job_error, sizeof(u->job_error), error[0] ? error : "cannot start the upload service");
         return;
+    }
+    /* The credentials were saved again since the cache was opened: it is for another server. Try again next scan. */
+    const std::string current = credentials_fingerprint(s.config_path, target.credentials_section);
+    if (current != fingerprint) {
+        delete backend;
+        set_text(u->job_error, sizeof(u->job_error), current.empty() ? "Upload settings unreadable" :
+                 "the credentials changed while the upload started");
+        return;
+    }
+    /* The backend's own settings decide, whatever the file said a moment ago: it is what talks to the server. */
+    if (move && !backend->can_verify()) {
+        log_kept_unverified(u, target.service);
+        move = false;
     }
 
     const char *kind_folder = photos ? "photos" : "recordings";
@@ -638,13 +706,13 @@ static void run_job(struct ca_uploader *u)
         u->job_files++;
         /* Not sent, and not verified: it is neither remembered as uploaded nor deleted. */
         if (result == CA_PUT_LEFT) { u->unsendable[unsendable_key(f)] = ""; continue; }
-        if (!u->job.move) {
+        if (!move) {
             cache.add(f);
             if (u->job_files % 10 == 0) cache.save(false);
         }
         /* Only a file that the service has, checked, and that is still the file that was sent, may be
          * deleted here: one that grew while it was being sent (a recording that has started) is kept. */
-        if (u->job.move) {
+        if (move) {
             struct stat after;
             if (lstat(f.path.c_str(), &after) != 0) {
                 if (errno != ENOENT) ca_log("upload: cannot examine %s: %s", f.path.c_str(), strerror(errno));
@@ -694,11 +762,16 @@ static bool start_job(struct ca_uploader *u, uint64_t now)
     u->job.kind = kind;
     u->job.plan = u->job_index == 0;
     u->job.other_count = 0;
+    bool keep;
+    if (!keeps_files(u->job.settings, keep)) {
+        fail_run(u, now, "Upload settings unreadable");
+        return false;
+    }
     for (unsigned i = u->job_index + 1; i < u->job_count && u->job.other_count < 2; i++) {
         const unsigned wanted = s->what;
         if (u->jobs[i] == JOB_PHOTOS ? (wanted & CA_UPLOAD_PHOTOS) : (wanted & CA_UPLOAD_RECORDINGS)) {
-            u->job.others_move[u->job.other_count] = s->after_upload == CA_UPLOAD_DELETE ||
-                (s->after_upload == CA_UPLOAD_DELETE_WHEN_LOW && u->job_low[i]);
+            u->job.others_move[u->job.other_count] = !keep && (s->after_upload == CA_UPLOAD_DELETE ||
+                (s->after_upload == CA_UPLOAD_DELETE_WHEN_LOW && u->job_low[i]));
             u->job.others[u->job.other_count++] = u->jobs[i];
         }
     }
@@ -709,6 +782,10 @@ static bool start_job(struct ca_uploader *u, uint64_t now)
     }
     u->job.move = s->after_upload == CA_UPLOAD_DELETE ||
                   (s->after_upload == CA_UPLOAD_DELETE_WHEN_LOW && u->job_low[u->job_index]);
+    if (u->job.move && keep) {
+        log_kept_unverified(u, u->job.settings.service);
+        u->job.move = false;
+    }
     u->job_bytes = u->job_total = 0;
     u->job_files = u->job_files_total = 0;
     u->job_error[0] = '\0';
@@ -794,6 +871,7 @@ static void start_scan(struct ca_uploader *u, uint64_t now)
     if (u->forced || strcmp(u->scan_dest.service, s->service) != 0 || strcmp(u->scan_dest.folder, s->folder) != 0)
         u->unsendable.clear(); /* another service or folder, or "Upload now": all files are tried again */
     u->scan_dest = *s;
+    u->scan_keep_logged = false;
     u->job_count = u->job_index = 0;
     u->scan_unreadable = 0;
     u->scan_recent = 0;
@@ -986,9 +1064,15 @@ void ca_uploader_periodic(struct ca_uploader *u, uint64_t now, bool armed)
 
     char reason[sizeof(u->status.reason)];
     bool usable = settings_usable(&u->settings, reason, sizeof(reason));
-    if (usable && !credentials_present(u, now)) {
-        snprintf(reason, sizeof(reason), "No %s credentials saved", service_label(u->settings.service));
-        usable = false;
+    if (usable) {
+        const enum credentials_state credentials = credentials_present(u, now);
+        if (credentials == CREDENTIALS_UNREADABLE) {
+            set_text(reason, sizeof(reason), "Upload settings unreadable");
+            usable = false;
+        } else if (credentials == CREDENTIALS_MISSING) {
+            snprintf(reason, sizeof(reason), "No %s credentials saved", service_label(u->settings.service));
+            usable = false;
+        }
     }
     if (!usable) u->forced = false; /* "Upload now" does not outlive turning uploads off, even while the worker stops */
     if (u->running) {

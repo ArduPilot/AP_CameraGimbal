@@ -12,6 +12,9 @@ account set-up or extra software:
 
 Then finish with [Set it up on the camera](#set-it-up-on-the-camera).
 
+If you run your own file server, such as [AP_Cloud](https://github.com/ArduPilot/AP_Cloud),
+the camera can also upload to it. See [Your own file server](#your-own-file-server-tus).
+
 > Google and Dropbox change their web pages from time to time. If a button is
 > named a little differently from the one below, look for the closest match.
 
@@ -99,12 +102,79 @@ step 5.
 
 ---
 
+## Your own file server (tus)
+
+The camera can send its files to a server that speaks **tus**, the open resumable-upload
+protocol (https://tus.io), such as AP_Cloud. An upload interrupted by a dropped
+connection carries on from where it stopped. If the camera stops sending (a restart, or the
+vehicle arming), that file starts again from the beginning next time. After the last byte, the
+camera asks the server for the file's size and SHA-256 and counts it as uploaded only if they
+match, so a file is deleted from the camera only after the server confirms it arrived intact.
+(A plain tus server with no file lookup, set by leaving `stat_path` blank, cannot confirm this: the camera
+then keeps its files and never deletes them, whatever **After uploading** says.)
+
+1. On the server, make an upload token for this vehicle (AP_Cloud: **Vehicles**, the
+   vehicle, **Create upload token**). Copy it; it is shown once.
+2. Open the camera's web page and go to **Parameters**, then the **Cloud Upload** tab.
+3. Set **Cloud service** to **File server (tus)**. Its box appears underneath.
+4. Enter the **Server address**, such as `https://files.example.org` (it must start with
+   `https://`), and paste the **Upload token**. Click **Save**. The line above the boxes says
+   "Address and token saved for ...". The token is never shown again; to change the address
+   later on the same host and port, leave the token box blank and the saved token is kept.
+   For another host or port, enter the token again.
+5. Set **Folder** to the vehicle's name on the server, such as `Plane1` (it may have
+   subfolders, such as `Plane1/Camera`). Photos go to `<folder>/photos` and recordings to
+   `<folder>/recordings`.
+6. Choose **What to upload** and **After uploading**, set **Upload to cloud** to **Manually only** (or one of
+   the automatic choices), and click **Save settings** at the bottom of the page. Then click **Upload now**.
+
+The server's certificate must come from a certificate authority the camera trusts. Let's
+Encrypt (what AP_Cloud's Docker set-up uses) is included.
+
+**Enter the token only on a network you trust.** The camera's web page is plain HTTP, so the token
+crosses the link between your browser and the camera unencrypted when you press Save (the camera
+then sends it to the file server only over verified HTTPS). Do it on the camera's own access point
+or a wired link, not over a shared or public network, and revoke the token if you doubt that.
+A saved token is only sent to the address it was saved for: if you change the host or port, type
+the token again.
+
+The address and token are stored in the `[tus]` section of the credentials file (the one in
+the table under [Which cameras](#which-cameras)), which only the camera software can read (on the ZR10 it is on
+the SD card, which has no file permissions: keep the card safe).
+You can also write that section by hand:
+
+```
+[tus]
+url = https://files.example.org
+token = apfs_...
+```
+
+Two optional lines in it change where the camera talks to the server, for servers other than
+AP_Cloud: `tus_path` (where uploads are created, default `/api/v1/uploads`) and
+`stat_path` (the "do you already have this file?" lookup, default `/api/v1/files`; blank,
+`stat_path =`, for a server without one). Saving from the page keeps them.
+
+The lookup is a `GET <stat_path>/<folder>/<name>?sha256=<digest>` request, with the
+folder and file name URL-encoded by segment and the file's SHA-256 digest in hex.
+The server returns HTTP 404 when the file is absent, or HTTP 200 with a JSON object
+containing a top-level numeric `size` in bytes and a string `sha256` with the stored
+file's digest.
+
+To stop uploading to the server, click **Remove**. This deletes the address and token from
+the camera; also revoke the token on the server if it should no longer work.
+
+When `stat_path` is set, a file already on the server with the same content is skipped.
+With a blank `stat_path`, the camera cannot verify files on the server and keeps local copies.
+Uploads of a changed file are kept alongside the old one by AP_Cloud, never overwriting it.
+
+---
+
 ## Set it up on the camera
 
 1. Open the camera's web page and go to **Parameters**, then the **Cloud Upload**
    tab.
-2. Set **Cloud service** to Google Drive or Dropbox. Its sign-in appears
-   underneath.
+2. Set **Cloud service** to Google Drive, Dropbox or File server. Its sign-in (or, for
+   a file server, its address and token) appears underneath.
 3. Sign in, as in [Google Drive](#google-drive) or [Dropbox](#dropbox) above.
 4. The line under the service's name says "Signed in". The key is never shown.
 5. Set **Folder** to a name for this camera, such as `Plane1` or `Survey-Camera`. The
@@ -203,10 +273,11 @@ The camera shows the reason after **Last error** on the Cloud Upload tab.
   lost, revoke the app's access in your Google or Dropbox account.
 - With **After uploading** set to *delete*, a photo or recording is deleted from
   the camera only after the service reports the same size and checksum as the
-  local file.
-- A file with the same name as one already in the cloud folder, but different
-  contents, replaces it. File names come from the camera's date and time, so two
-  cameras sharing one folder, or a camera whose clock was not set when it took a
+  local file. With a tus server whose `stat_path` is blank, files are always kept.
+- With Google Drive and Dropbox, a file with the same name as one already in the cloud
+  folder, but different contents, replaces it. AP_Cloud keeps both versions. File names
+  come from the camera's date and time, so two cameras sharing one folder, or a camera
+  whose clock was not set when it took a
   picture, can produce the same name. Give each camera its own **Folder**, and
   use *keep* rather than *delete* if that worries you.
 

@@ -42,7 +42,7 @@ enum ca_upload_event {
 struct ca_upload_settings {
     bool enable;
     char disabled_reason[96]; /* if set, uploads are off, and the status says why */
-    char service[16];       /* "gdrive" (the default if blank) or "dropbox" */
+    char service[16];       /* "gdrive" (the default if blank), "dropbox" or "tus" */
     char config_path[256];  /* credentials file, in rclone's format */
     char credentials_section[32]; /* if set, config_path must have a [section] by this name or nothing is run */
     char ca_file[256];      /* PEM bundle of the roots the service's certificate must chain to */
@@ -61,7 +61,7 @@ struct ca_upload_settings {
 
 struct ca_upload_status {
     enum ca_upload_state state;
-    char service[16];    /* "gdrive" or "dropbox": the service in use, once configured */
+    char service[16];    /* "gdrive", "dropbox" or "tus": the service in use, once configured */
     char reason[96];     /* why DISABLED */
     time_t last_success; /* wall clock; 0 = none yet */
     uint64_t bytes_done, bytes_total;
