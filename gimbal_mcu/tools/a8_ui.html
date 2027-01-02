@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>A8 gimbal</title>
+<style nonce="NONCE">
+:root { color-scheme: light dark; --bg: #fff; --text: #111; --dim: #555; --line: #bbb; --bad: #b00020; --good: #00662b;
+  --a: #0050b0; --b: #a84300; --c: #6a1b9a; --d: #00662b }
+@media (prefers-color-scheme: dark) { :root { --bg: #111; --text: #f2f2f2; --dim: #b0b0b0; --line: #555; --bad: #ff8a80;
+  --good: #7fdc9a; --a: #7db7ff; --b: #ffb074; --c: #d9a6ff; --d: #7fdc9a } }
+* { box-sizing: border-box }
+body { margin: 0 auto; padding: 16px; max-width: 1200px; background: var(--bg); color: var(--text); font: 17px/1.45 system-ui, sans-serif }
+h1, h2 { margin: 0; font-size: 20px }
+h1 { font-size: 28px }
+section { border-top: 1px solid var(--line); padding: 14px 0 }
+p { margin: 4px 0 }
+.dim { color: var(--dim) }
+.bad { color: var(--bad); font-weight: 600 }
+.good { color: var(--good); font-weight: 600 }
+.two, .graphs { display: grid; gap: 14px 32px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)) }
+table { border-collapse: collapse; width: 100% }
+th { text-align: left; font-weight: 400; color: var(--dim); padding: 2px 8px 2px 0 }
+td { text-align: right; font-variant-numeric: tabular-nums; font-size: 19px; padding: 2px 0 2px 8px; white-space: nowrap }
+td.none { font-size: 16px; color: var(--bad) }
+canvas { width: 100%; height: 130px; display: block; border: 1px solid var(--line) }
+button { font: inherit; padding: 8px 18px; color: inherit; background: var(--bg); border: 2px solid var(--text); border-radius: 4px; cursor: pointer }
+button:focus-visible { outline: 3px solid var(--a); outline-offset: 2px }
+button:disabled { border-color: var(--line); color: var(--dim); cursor: default }
+li { margin: 6px 0 }
+.old .live { opacity: .45 }
+b.key { padding-right: 12px; font-weight: 600 }
+.a { color: var(--a) } .b { color: var(--b) } .c { color: var(--c) } .d { color: var(--d) }
+</style>
+<body>
+<section role="status">
+  <h1 id="headline">Connecting</h1>
+  <p id="message"></p>
+  <p id="next" class="dim"></p>
+  <p id="simulated" class="bad" hidden></p>
+</section>
+<section class="two">
+  <div><h2>Firmware</h2><table id="firmware"></table></div>
+  <div><h2>State</h2><p id="state">Unknown</p><p id="motors"></p><p id="reason" class="dim"></p></div>
+</section>
+<section><h2>Problems</h2><ul id="faults"></ul><p id="healthy"></p></section>
+<section class="live">
+  <h2>Readings <span id="age" class="dim"></span></h2>
+  <div class="two"><table id="numbers"></table><table id="more"></table></div>
+</section>
+<section class="live"><p class="dim" id="span"></p><div class="graphs" id="graphs"></div></section>
+<section>
+  <h2>Record</h2>
+  <p><button id="record" disabled>Start recording</button> <span id="recording"></span></p>
+  <p class="dim">Saves every sample to a file on this computer, for fitting a model later. The file holds data of this
+    unit: keep it private, and out of any repository.</p>
+</section>
+<script nonce="NONCE">
+"use strict";
+const $ = id => document.getElementById(id);
+const AXES = ["yaw", "roll", "pitch"], XYZ = ["x", "y", "z"], COLOURS = ["a", "b", "c", "d"];
+const GRAPHS = [
+  ["Joint sensors, degrees", AXES, s => AXES.map(n => s.encoder_deg[n])],
+  ["Turn rate, degrees per second", XYZ, s => s.gyro_dps],
+  ["Acceleration, g", XYZ, s => s.accel_g],
+  ["Supply, volts", ["supply"], s => [s.supply_v]]];
+const SECONDS = 20;       // shown in the graphs
+let span = SECONDS, last = 0, samples = [], gone = 0;
+
+function text(id, value, style) {
+  const e = $(id);
+  if (e.textContent !== value) e.textContent = value;
+  if (style !== undefined) e.className = style;
+}
+function rows(id, list) {
+  const table = $(id);
+  while (table.rows.length > list.length) table.deleteRow(-1);
+  list.forEach(([name, value, unit, missing], i) => {
+    const row = table.rows[i] || table.insertRow();
+    if (!row.cells.length) { row.append(document.createElement("th"), document.createElement("td")); }
+    row.cells[0].textContent = name;
+    const none = value === null || value === undefined;
+    row.cells[1].textContent = none ? missing || "missing" : typeof value === "number" ? value.toFixed(2).replace(/^-(0\.00)$/, "$1") + " " + unit : value;
+    row.cells[1].className = none ? "none" : "";
+  });
+}
+function head(title, message, next, style) {
+  text("headline", title, style); text("message", message || ""); text("next", next || "");
+  document.title = title + " - A8 gimbal";
+}
+
+function show(s) {
+  const live = s.phase === "live", fw = s.firmware, r = s.readings, info = s.info;
+  const TITLES = { searching: "Not connected", identifying: "Connecting", refused: "Refused", lost: "Connection lost", live: "Connected" };
+  head(TITLES[s.phase], live ? "Port " + s.port + "." : s.message, s.next_step, live ? "good" : "bad");
+  $("simulated").hidden = !s.simulated;
+  if (s.simulated) text("simulated", s.simulated.error || "SIMULATION, no real gimbal." + (s.simulated.speed ?
+    " It runs at " + s.simulated.speed.toFixed(2) + " times real time" + (s.simulated.speed < .9 ? ", so everything takes about " +
+    Math.round(1 / s.simulated.speed) + " times longer than on a real one." : ".") : ""));
+  rows("firmware", fw && s.phase !== "searching" ? [["Running", { replacement: "our firmware", stock: "SIYI original", loader: "factory loader" }[fw.mode] || "unknown"],
+    ["Version", fw.version || "unknown"], ...(fw.mode === "replacement" ? [["Kind", fw.kind], ["Build", fw.build_id.slice(0, 12)],
+    ["Motors", fw.motors_locked ? "locked in this image" : "may be driven"]] : [])] : [["Running", null, "", "unknown"]]);
+  text("state", info ? info.state.text : "Unknown");
+  text("motors", !info ? "" : info.motors_active ? "The motors are powered." : "The motors are off.");
+  text("reason", s.control.reason);
+  const list = info ? info.faults : [];
+  $("faults").replaceChildren(...list.map(f => {
+    const item = document.createElement("li"), name = document.createElement("b"), todo = document.createElement("div");
+    name.textContent = f.meaning; name.className = "bad"; todo.textContent = "What to do: " + f.todo + " ";
+    const code = document.createElement("span"); code.textContent = "(" + f.name + ")"; code.className = "dim"; todo.append(code);
+    item.append(name, todo); return item;
+  }));
+  text("healthy", !info ? "Unknown while not connected." : list.length ? "" : info.healthy ? "None. The gimbal reports that it is healthy." :
+    "No fault, but the gimbal does not report itself healthy yet.", info && info.healthy ? "good" : "");
+  const old = !r || !r.fresh, missing = old ? "no fresh reading" : "missing", v = (x, i) => x ? x[i] : null;
+  document.body.classList.toggle("old", old);
+  text("age", !r ? "none" : old ? "OLD: the last one came " + s.age_s.toFixed(1) + " s ago" : "running for " + r.uptime_s.toFixed(1) + " s", old ? "bad" : "dim");
+  rows("numbers", [...["Yaw", "Pitch", "Roll"].map(n => [n + " angle", null, "", "not reported by this firmware"]),
+    ...AXES.map(n => ["Joint sensor " + n, r ? r.encoder_deg[n] : null, "°", missing]),
+    ["Temperature (sensor chip)", r ? r.temperature_c : null, "°C", missing], ["Supply", r ? r.supply_v : null, "V", missing]]);
+  rows("more", [...XYZ.map((n, i) => ["Turn rate " + n, v(r && r.gyro_dps, i), "°/s", missing]),
+    ...XYZ.map((n, i) => ["Acceleration " + n, v(r && r.accel_g, i), "g", missing]),
+    ["Motor current sensors", r && r.current_sense_v ? r.current_sense_v.map(x => x.toFixed(2)).join(" ") + " V" : null, "", missing],
+    ["", "Scale and order not known, so shown as volts"]]);
+  $("record").disabled = !live && !s.recording;
+  text("record", s.recording ? "Stop recording" : "Start recording");
+  if (s.recording) text("recording", s.recording.samples + " samples in " + s.recording.path);
+  else if ($("recording").textContent.includes(" samples in ") && !$("recording").textContent.startsWith("Saved"))
+    text("recording", "Saved " + $("recording").textContent);
+  $("record").dataset.on = s.recording ? "1" : "";
+}
+
+function draw() {
+  text("span", "The graphs show the last " + span + " s of the gimbal's own time.");
+  const dark = getComputedStyle(document.documentElement), end = samples.length ? samples[samples.length - 1].uptime_s : 0;
+  GRAPHS.forEach(([, names, pick], g) => {
+    const canvas = $("g" + g), box = canvas.getBoundingClientRect(), scale = devicePixelRatio || 1;
+    if (canvas.width !== Math.round(box.width * scale)) { canvas.width = Math.round(box.width * scale); canvas.height = Math.round(box.height * scale); }
+    const c = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+    c.clearRect(0, 0, w, h);
+    const lines = samples.map(pick), flat = lines.flat().filter(x => x !== null && x !== undefined);
+    if (!flat.length) return;
+    let low = Math.min(...flat), high = Math.max(...flat);
+    const pad = Math.max((high - low) * .1, .05); low -= pad; high += pad;
+    c.fillStyle = dark.getPropertyValue("--dim"); c.font = 12 * scale + "px system-ui";
+    c.fillText(high.toFixed(1), 4 * scale, 14 * scale); c.fillText(low.toFixed(1), 4 * scale, h - 5 * scale);
+    names.forEach((_, i) => {
+      c.strokeStyle = dark.getPropertyValue("--" + COLOURS[i]); c.lineWidth = 2 * scale; c.beginPath();
+      let pen = false;
+      samples.forEach((s, k) => {
+        const y = lines[k] ? lines[k][i] : null;
+        if (y === null || y === undefined) { pen = false; return; }   // a gap, never a zero
+        const x = w - (end - s.uptime_s) / span * w, at = h - (y - low) / (high - low) * h;
+        if (pen) c.lineTo(x, at); else c.moveTo(x, at);
+        pen = true;
+      });
+      c.stroke();
+    });
+  });
+}
+
+function offline() {
+  show({ phase: "lost", message: "The program behind this page does not answer. Nothing here is live any more.",
+    next_step: "Look at the window where you started a8_ui.py, and start it again.", control: { reason: "" } });
+  samples = []; last = 0; draw();
+}
+async function ask(path, body) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 1500);
+  try {
+    const reply = await fetch(path, { signal: stop.signal, ...(body ? { method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" } } : {}) });
+    const data = await reply.json();
+    if (!reply.ok) throw new Error(data.error);
+    return data;
+  } finally { clearTimeout(timer); }
+}
+async function poll() {
+  try {
+    const s = await ask("live/" + last);
+    gone = 0;
+    for (const x of s.samples) {
+      if (samples.length && x.uptime_s < samples[samples.length - 1].uptime_s) samples = [];   // it restarted
+      samples.push(x); last = x.n;
+    }
+    if (s.phase !== "live") samples = [];
+    while (samples.length && samples[samples.length - 1].uptime_s - samples[0].uptime_s > span) samples.shift();
+    // A slow simulation would fill 20 of its own seconds only after minutes
+    span = s.simulated && s.simulated.speed ? Math.max(.5, Math.min(SECONDS, Math.round(SECONDS * s.simulated.speed * 2) / 2)) : SECONDS;
+    show(s); draw();
+  } catch (e) { if (++gone >= 2) offline(); }
+  setTimeout(poll, 100);
+}
+$("record").onclick = async () => {
+  try { show(await ask("record", { on: !$("record").dataset.on })); } catch (e) { text("recording", e.message, "bad"); }
+};
+GRAPHS.forEach(([title, names], g) => {
+  const box = document.createElement("div"), h = document.createElement("h2"), key = document.createElement("div"), canvas = document.createElement("canvas");
+  h.textContent = title; canvas.id = "g" + g; canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", title);
+  names.forEach((n, i) => { const b = document.createElement("b"); b.className = "key " + COLOURS[i]; b.textContent = n; key.append(b); });
+  box.append(h, key, canvas); $("graphs").append(box);
+});
+poll();
+</script>
+</body>
+</html>
