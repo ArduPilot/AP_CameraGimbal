@@ -19,7 +19,10 @@ on the camera's web page and stored on the camera. The default is no correction.
 On SIYI MT11, A8, ZR10 and ZT30, **Status → Gyro temperature** reads the
 gimbal IMU in °C, including when BIN logging is off. A missing or stale reply
 shows as unavailable. The command sequence comes from the MT11 firmware.
-Support on the other SIYI models is assumed.
+Support on ZR10 and ZT30 is assumed. SIYI's A8 gimbal firmware 0.4.9 and 0.4.12 has
+no `11/78`, `11/79` or `11/7A` on the camera link, so on an A8 the temperature is
+unavailable and calibration times out without releasing the motors. Our own A8 gimbal
+firmware sends the temperature and refuses calibration.
 
 1. Disarm, stop other gimbal controllers and let the temperature stabilize.
    Support the camera on a stationary surface. Allow the gimbal to go limp

@@ -344,6 +344,8 @@ src/recording/binlog.o $(SITL_OBJDIR)/c/src/recording/binlog.o \
  build/z1mini-host/c/src/recording/binlog.o \
  src/protocol/unigcs.o $(SITL_OBJDIR)/c/src/protocol/unigcs.o \
  build/$(CAMERA_BACKEND)/c/src/protocol/unigcs.o \
+ src/backends/a8/control.o $(SITL_OBJDIR)/c/src/backends/a8/control.o \
+ build/$(CAMERA_BACKEND)/c/src/backends/a8/control.o \
  build/zt30-sitl/c/src/backends/zt30/control.o \
  build/windows-zt30/c/src/backends/zt30/control.o: build/binlog_version.h
 
@@ -1078,6 +1080,26 @@ manual-control-test: tests/test_manual_control build/c11/test_manual_control
 	./tests/test_manual_control
 	./build/c11/test_manual_control
 
+.PHONY: gimbal-mcu-link-test
+gimbal-mcu-link-test: build/a8/test_gimbal_mcu_link
+	./build/a8/test_gimbal_mcu_link
+manual-control-test: gimbal-mcu-link-test
+
+build/a8/test_gimbal_mcu_link: tests/test_gimbal_mcu_link.cpp src/protocol/manual_control.cpp include/camera_app/manual_control.h include/camera_app/gimbal_mcu_link.h include/camera_app/backend.h ../include/apcam/manual_control.h ../include/apcam/gimbal_mcu_link.h
+	mkdir -p $(@D)
+	$(HOST_CXX) -g -fsanitize=address,undefined -Wall -Wextra -Werror -std=gnu++17 -Wno-missing-field-initializers -DAPCAM_TARGET=APCAM_TARGET_A8 -I../include -Iinclude -o $@ $< -lm
+
+.PHONY: uart-queue-test
+uart-queue-test: build/a8/test_uart_queue
+	./build/a8/test_uart_queue
+manual-control-test: uart-queue-test
+
+build/a8/test_uart_queue: tests/test_uart_queue.cpp src/backends/siyi/control.cpp src/protocol/manual_control.cpp src/protocol/siyi.cpp src/protocol/private_uart.cpp \
+		$(wildcard include/camera_app/*.h) ../include/apcam/gimbal_mcu_link.h build/binlog_version.h
+	mkdir -p $(@D)
+	$(HOST_CXX) -g -fsanitize=address,undefined -Wall -Wextra -Werror -std=gnu++17 -Wno-missing-field-initializers -DAPCAM_TARGET=APCAM_TARGET_A8 -Ibuild -I../include -Iinclude -o $@ $< \
+		src/protocol/siyi.cpp src/protocol/private_uart.cpp -lm
+
 .PHONY: mavlink-components-test
 mavlink-components-test: host
 	$(PYTHON) tests/test_mavlink_components.py ./$(HOST_TARGET) ../sitl/gimbal_sim.py
@@ -1108,6 +1130,28 @@ build/tests/test_z1_overlay_race: tests/test_z1_overlay_race.cpp src/backends/z1
 	$(HOST_CXX) -Wall -Wextra -Werror -std=gnu++17 -Wno-missing-field-initializers -I../include -Iinclude -fsyntax-only src/backends/z1mini/native.cpp
 	$(call progress,Linking $@)
 	$(HOST_CXX) -O2 -Wall -Wextra -Werror -std=gnu++17 -Wno-missing-field-initializers -I../include -Iinclude -o $@ $< -lpthread
+
+# MAVLink between ArduPilot and the gimbal, and the gimbal firmware's message layouts against the official headers.
+# Media and recording are left unresolved: a message that reaches them would crash the test.
+.PHONY: gimbal-mavlink-test
+test: gimbal-mavlink-test
+gimbal-mavlink-test: build/a8/test_gimbal_mavlink
+	./build/a8/test_gimbal_mavlink
+
+# Stock gimbal firmware must see no difference from upstream's camera application.
+.PHONY: stock-commands-test
+test: stock-commands-test
+stock-commands-test: $(MAVLINK_DEPS) build/binlog_version.h
+	HOST_CXX="$(HOST_CXX)" $(PYTHON) tests/test_stock_commands.py $(if $(UPSTREAM),--upstream $(UPSTREAM)) -- \
+		-I$(abspath build) -I$(OPTICALFLOW_ROOT)/include $(MAVLINK_CPPFLAGS) $(APP_CXXFLAGS)
+
+build/a8/test_gimbal_mavlink: tests/test_gimbal_mavlink.cpp src/protocol/mavlink_server.cpp src/protocol/survey_server.inc ../gimbal_mcu/protocols/mavlink_fields.h \
+		src/protocol/targeting.cpp src/protocol/mavlink.cpp include/camera_app/gimbal_mcu_link.h include/camera_app/backend.h $(MAVLINK_DEPS)
+	mkdir -p $(@D)
+	$(call progress,Linking $@)
+	$(HOST_CXX) -DAPCAM_TARGET=APCAM_TARGET_A8 -Ibuild -I../include -Iinclude -I$(OPTICALFLOW_ROOT)/include $(MAVLINK_CPPFLAGS) $(APP_CXXFLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+		-ffunction-sections -fdata-sections -no-pie -Wl,--gc-sections,--unresolved-symbols=ignore-all -o $@ $< \
+		src/protocol/targeting.cpp src/protocol/mavlink.cpp -lm
 
 .PHONY: a8-zoom-test
 test: a8-zoom-test

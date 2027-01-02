@@ -225,7 +225,7 @@ static void survey_capture_notice(ca_mavlink_server *s,const ca_survey_result &r
     mavlink_message_t m;
     float q[4]={NAN,NAN,NAN,NAN};
     if(p.have_vehicle_attitude && p.have_gimbal_attitude)
-        euler_to_quaternion(p.gimbal_roll_rad,p.gimbal_pitch_rad,p.vehicle_yaw_rad+p.gimbal_yaw_rad,q);
+        gimbal_to_quaternion(s,p.gimbal_roll_rad,p.gimbal_pitch_rad,p.vehicle_yaw_rad+p.gimbal_yaw_rad,q);
     uint32_t timestamp=r.frame_ms>=s->started_ms?r.frame_ms-s->started_ms:0;
     // Pair FOV geometry and capture by identical boot timestamp. This works
     // without a video viewer or a camera-specific MAVLink dialect.
@@ -520,7 +520,9 @@ static void update_survey(ca_mavlink_server *s,uint64_t now)
         !ca_targeting_global_rates(pose.lat,pose.lon,pose.alt,v.request.target_lat,v.request.target_lon,v.request.target_alt,
             pose.vn,pose.ve,s->vehicle_vd_m_s,&pr,&yr)) { v.steady_ms=0; return; }
     const float rad=PI_F/180;
-    if(pitch<APCAM_GIMBAL_PITCH_MIN*rad || pitch>APCAM_GIMBAL_PITCH_MAX*rad ||
+    float pitch_min,pitch_max;
+    ca_backend_gimbal_pitch_range(s->backend,&pitch_min,&pitch_max);
+    if(pitch<pitch_min || pitch>pitch_max ||
         fabs(yr-yaw_rate)>APCAM_GIMBAL_RATE_MAX*rad) { v.steady_ms=0; return; }
     float dot=sinf(pitch)*sinf(a.pitch_rad)+cosf(pitch)*cosf(a.pitch_rad)*cosf(wrap_pi_f(target_yaw-yaw-a.yaw_rad));
     float error=acosf(fmaxf(-1,fminf(1,dot)))/rad;

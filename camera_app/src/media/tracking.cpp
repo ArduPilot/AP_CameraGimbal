@@ -165,8 +165,9 @@ void APC_Tracking::update(ca_backend *gimbal, bool manual, float hfov)
         float yaw=std::clamp(s.yaw_rate+1.5f*control.yaw_error+_integral[1]-(aircraft?m.vehicle_yaw_rate_rad_s:0),-limit,limit);
         pitch=_rate_pulses[0].apply(pitch,minimum[0],elapsed);
         yaw=_rate_pulses[1].apply(yaw,minimum[1],elapsed);
-        if((attitude.pitch_rad<=APCAM_GIMBAL_PITCH_MIN*.01745329252f && pitch<0) ||
-           (attitude.pitch_rad>=APCAM_GIMBAL_PITCH_MAX*.01745329252f && pitch>0)) {
+        float pitch_min,pitch_max;
+        ca_backend_gimbal_pitch_range(gimbal,&pitch_min,&pitch_max);
+        if((attitude.pitch_rad<=pitch_min && pitch<0) || (attitude.pitch_rad>=pitch_max && pitch>0)) {
             pitch=0; _integral[0]=0; _rate_pulses[0].reset();
         }
         if(!APCAM_GIMBAL_YAW_CONTINUOUS &&

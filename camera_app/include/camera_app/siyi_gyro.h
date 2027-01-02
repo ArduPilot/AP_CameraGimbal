@@ -10,6 +10,7 @@ static constexpr uint8_t CA_GIMBAL_DRIVE = 0x7a;
 struct ca_siyi_gyro {
     uint64_t temperature_ms;
     float temperature;
+    uint8_t heater;
     bool checked_motion, moving, poll_received;
     uint8_t result;
 
@@ -34,6 +35,7 @@ struct ca_siyi_gyro {
         constexpr float gyro_scale = 6.5f * 1000.0f / 32768.0f;
         temperature = v[8] * 0.01f;
         temperature_ms = now;
+        heater = p[37];
         CA_BINLOG(CA_LOG_GIMU, ca_log_gimu,
             .gx=v[0]*gyro_scale, .gy=v[1]*gyro_scale, .gz=v[2]*gyro_scale, .gn=v[3]*gyro_scale,
             .ax=v[4]*0.01f, .ay=v[5]*0.01f, .az=v[6]*0.01f, .an=v[7]*0.01f,
