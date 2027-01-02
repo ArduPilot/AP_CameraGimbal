@@ -181,6 +181,10 @@ $(SITL_BIN_ROOT)/mt11-web-portable: mt11-web.cpp gcu_manifest.h $(VERSION_HEADER
 	$(HOST_CXX) $(WEB_CXXFLAGS) $(APCAM_CPPFLAGS) -DMT11_WEB_TEST -DMT11_WEB_SITL \
 		-DWEB_PORTABLE_SITL -o $@ $< -lm
 
+# Reads this file instead of the SigmaStar temperature node.
+ifeq ($(CAMERA_BACKEND),a8)
+$(SITL_TARGET): SITL_EXTRA_DEFINES += -DSOC_TEMPERATURE_PATH='"$(SITL_ROOT)/run/soc-temperature"'
+endif
 $(SITL_TARGET): mt11-web.cpp gcu_manifest.h Makefile $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) Makefile \
 		$(if $(SITL_TLS),$(WEB_TLS_DEPS) $(HOST_MBEDTLS)/stamp)
 	mkdir -p $(dir $@)

@@ -299,6 +299,96 @@ without bound. ArduPilot camera app lines without the application's millisecond
 timestamp, such as SS928 SDK output, are timestamped by the collector. The web
 page displays the newest 256 KiB for the running app.
 
+## Gimbal controller status and settings (A8)
+
+The A8 pages show and set up replacement gimbal MCU firmware. Stock gimbal
+firmware does not report these values: the pages then say **Unavailable**, and
+video, photo, zoom and manual control work as before. The private link messages
+are defined in [`gimbal_mcu_link.h`](../include/apcam/gimbal_mcu_link.h).
+
+- **Status** shows both firmware versions, mode, control owner, measured pose,
+  health, faults and the age of the readings. Readings older than one second
+  are marked stale.
+- **Status** also has *Motors off*. It releases the gimbal motors whoever is in control, including
+  the vehicle, and the camera may drop. The page says they are off only once the gimbal has confirmed
+  it. They stay off until the power is switched off and on, also after a restart of the gimbal, and
+  every request to move is refused. The page then says so in place of the state.
+- **Parameters** has *Gimbal controller settings*, with units and limits. A
+  saved value is read back from the gimbal before it is shown as saved.
+- **Live** shows the control owner. Manual control is refused while another
+  controller owns the gimbal, and ends if one takes over. It cannot take the
+  gimbal from the vehicle.
+
+Scripts use the same routes as the pages, with HTTP Basic authentication:
+
+| Request | Answer |
+| --- | --- |
+| `GET /gimbal/status.json` | All status fields, and the `csrf` token which every POST needs |
+| `GET /gimbal/parameters.json` | `available`, `error`, `message` (on error) and `parameters` |
+| `POST /gimbal/parameters` | Form fields `csrf`, `request`, `name`, `value`. Saves one setting |
+| `POST /gimbal/motors-off` | Form field `csrf`. `confirmed` is true once the gimbal says its motors are off. Errors: `unsupported` (SIYI's own firmware), `version_mismatch`, `stale` (link lost), `no_answer`, `busy`, `csrf`, `camera_unavailable` |
+| `POST /live/control` | Form fields `csrf`, `action`, `lease`, `seq`, `value`. Send `Accept: application/json` for JSON |
+
+```sh
+camera=http://192.168.144.25; login=admin:ardupilot
+csrf=$(curl -su $login $camera/gimbal/status.json | jq -r .csrf)
+curl -su $login $camera/gimbal/parameters \
+  -d csrf=$csrf -d request=1001 -d name=yaw_rate_max -d value=30
+```
+
+Status fields:
+
+- `freshness` is `fresh`, `stale`, `unavailable` or `mismatch`, for `gimbal_version`, `state`, `mode`,
+  `control_owner`, `health`, `faults`, `boot_id` and `uptime_ms`. `age_ms` is the age.
+  Stale readings keep their last value. Unavailable readings are `null`. Stock firmware can
+  still give a `gimbal_version`. `mismatch` means that the gimbal and camera firmware are not from
+  the same release. Nothing is then read from the gimbal or sent to it, and it refuses all motion.
+- `pose` has its own `freshness` and `age_ms`, with `roll_deg`, `pitch_deg` and `yaw_deg`.
+- `state`: `boot`, `checks`, `ready`, `active`, `fault`, `update_pending`.
+  `mode`: `hold`, `angle`, `rate`, `recenter`. `health`: `unknown`, `ok`, `degraded`, `failed`.
+  `refusal` is why a motion command was refused in the last second, such as `no_attitude`,
+  `no_heading` or `lease_held`, otherwise `none`. `yielding` is true while an axis gives way to
+  an outside force with reduced drive. `stop_reason` is why motion last stopped: `none`, `disarmed`,
+  `no_sender`, `fault`, `update`.
+- `control_owner` is who the gimbal says is moving it: `none`, `camera`, `vehicle`, `web`,
+  `diagnostic`. `camera_control` is who holds control inside the camera: `none`, `web`, `survey`.
+- `motors_latched_off`: true after *Motors off*, until the power is switched off and on. `state` can
+  still be `ready`. Manual control then answers `motors_latched_off`.
+- `motors_off_supported`: false with SIYI's own gimbal firmware, `null` while there is no link.
+- `camera_running`, `camera_version`, `camera_git_hash`.
+
+Saving a setting:
+
+- `request` is a number from 1 to 4294967295 chosen by the client, different for each change.
+  To retry, send the same number and value: a change already stored is not stored again.
+- Success is `{"ok":true,"request":…,"changed":…,"parameter":{…}}`. `changed` is false if the value
+  was already stored. `parameter` has `name`, `type`, `value`, `default`, `min`, `max`, `unit`
+  and `writable`, as read back from the gimbal.
+- Failure is `{"ok":false,"error":"…","message":"…"}`. `error` is one of `unavailable`, `stale`,
+  `camera_unavailable` (503), `no_answer` (504), `unknown_parameter` (404), `out_of_range`,
+  `invalid_value`, `invalid_request` (400), `read_only`, `busy`, `request_reused` (409),
+  `not_saved` (500), `csrf` (403). `message` is in the page language. After `no_answer` the change
+  may have been stored: retry with the same number, or read the setting. After every other error
+  except `camera_unavailable` and `not_saved` the stored value is unchanged.
+- Saving never arms or moves the gimbal.
+
+Moving the gimbal:
+
+1. `action=acquire` returns `lease`. Send it with every other action, and `action=renew` at least
+   every 5 seconds. Without it, control ends.
+2. `left`, `right`, `up`, `down` move for 180 ms at `value` (5 to 60) degrees per second. Repeat to
+   continue. `center` and `stop` need no value.
+3. Give each movement a higher `seq`, starting at 1 after `acquire`. Repeating a `seq` repeats the
+   answer, not the movement. A movement without `seq` has no such protection. A `stop` without
+   `seq` always stops.
+4. `action=release` stops and gives control back.
+
+JSON errors are `in_use`, `lease_lost`, `owned_elsewhere`, `not_active` (409), `stale`,
+`camera_unavailable` (503), `invalid_request`, `invalid_value` (400) and `camera_error` (500).
+
+`make -f tools/dev.mk gimbal-mcu-web-test` runs the same checks from a script and in a browser
+against the A8 SITL. It needs the Python `playwright` package and Chrome.
+
 ## SIYI A8 mini build
 
 The same source builds `a8-web` for the SIYI A8 mini with `make -C web
@@ -308,7 +398,8 @@ config, Users, Files, Live, Photos and Debug pages against the A8 layout:
 `camera-app` and this server under `/customer/camera-app`, the live
 `camera.ini` and `web.pass` under `/config/camera-app`, login sessions in
 `/tmp/a8-web-sessions`, media on `/mnt/mmc` and logs in `/tmp`. The MT11-only features are compiled out: LiDAR and
-thermal readouts, SSH key management and the SoC temperature. Camera restarts use the A8 package supervisor's request counter. A failed camera
+thermal readouts and SSH key management. The SoC temperature is read from the SigmaStar
+`TEMP_R` node, which has not been checked on an A8. Without it the page says so. Camera restarts use the A8 package supervisor's request counter. A failed camera
 leaves the web service available for diagnosis and restart. Vendor switching
 and automatic fallback are no longer supported.
 Firmware upload accepts `A8_FW_*.bin` and writes it to the card as
