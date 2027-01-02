@@ -1301,6 +1301,23 @@ build/tests/test_stream_layout: tests/test_stream_layout.cpp src/protocol/mavlin
 
 test: stream-layout-test
 
+.PHONY: c13-palette-test
+c13-palette-test: build/tests/test_c13_palette_mavlink build/tests/test_c13_palette_cache
+	./build/tests/test_c13_palette_mavlink
+	./build/tests/test_c13_palette_cache
+
+build/tests/test_c13_palette_mavlink: tests/test_c13_palette_mavlink.cpp src/protocol/mavlink_server.cpp src/protocol/mavlink.cpp src/protocol/camera_definition.cpp src/config.cpp build/binlog_version.h $(APCAM_HEADERS) $(MAVLINK_HEADER)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CPPFLAGS) -UAPCAM_TARGET -DAPCAM_TARGET=APCAM_TARGET_C13 $(APP_CXXFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ \
+		$< src/protocol/camera_definition.cpp src/protocol/mavlink.cpp src/config.cpp -lpthread -lm
+
+build/tests/test_c13_palette_cache: tests/test_c13_palette_cache.cpp tests/test_media_backend.h src/media/media.cpp src/media/tracking.cpp build/host/tracking_dlib.o $(APCAM_HEADERS) include/camera_app/media.h include/camera_app/APC_Media.h
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CPPFLAGS) -UAPCAM_TARGET -DAPCAM_TARGET=APCAM_TARGET_C13 $(APP_CXXFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ \
+		$< src/media/media.cpp src/media/tracking.cpp build/host/tracking_dlib.o -lpthread -lm
+
+test: c13-palette-test
+
 THERMAL_DETECT_CORE := src/media/thermal_detect.cpp include/camera_app/thermal_detect.h
 build/tests/test_thermal_detect: tests/test_thermal_detect.cpp $(THERMAL_DETECT_CORE)
 	@mkdir -p $(@D)

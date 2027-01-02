@@ -1,3 +1,4 @@
+#include "palette.h"
 #include "pipeline.h"
 #include "camera_app/APC_Media_Backend.h"
 #include "camera_app/calibration.h"
@@ -200,8 +201,9 @@ public:
     bool thermal_range(ca_thermal_range *) override { return false; }
     int get_thermal_gain(uint8_t *) override { return unsupported(); }
     int set_thermal_gain(uint8_t) override { return unsupported(); }
-    int get_thermal_palette(uint8_t *) override { return unsupported(); }
-    int set_thermal_palette(uint8_t) override { return unsupported(); }
+    int get_thermal_palette(uint8_t *value) override { return palette.get(value); }
+    int set_thermal_palette(uint8_t value) override { return palette.set(value); }
+    bool thermal_palette_failed(uint8_t *value) override { return palette.failed(value); }
     int set_inverted(bool on) override
     {
         // Both C13 sensors are upside down in the normal, underslung mount.
@@ -280,6 +282,7 @@ private:
         return rc;
     }
     std::unique_ptr<RgbIsp> isp;
+    C13Palette palette;
     const ca_media_config config;
     unsigned widths[2]{0, APCAM_THERMAL_STREAM_WIDTH};
     unsigned heights[2]{0, APCAM_THERMAL_STREAM_HEIGHT};

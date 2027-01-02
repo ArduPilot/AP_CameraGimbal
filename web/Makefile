@@ -295,6 +295,7 @@ c11-web: mt11-web.cpp ../include/apcam/c11_bundle.h gcu_manifest.h z1mini_mavlin
 .PHONY: c13-sensors-test
 c13-sensors-test:
 	python3 c13/test_sensors.py
+	python3 c13/test_palette.py
 
 C11_TEST_ROOT := $(CURDIR)/build/c11-test
 .PHONY: c11-capture-test

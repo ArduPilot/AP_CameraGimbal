@@ -53,11 +53,13 @@ public:
     bool survey_poll(ca_survey_result &result);
     void survey_cancel();
     void set_photo_prepare(int (*fn)(void*),void *opaque) { _photo_prepare=fn;_photo_opaque=opaque; }
+    // Either may be null. True when the ones asked for have been read.
     bool cached_thermal_controls(uint8_t *gain, uint8_t *palette);
     int get_thermal_gain(uint8_t *gain);
     int set_thermal_gain(uint8_t gain);
     int get_thermal_palette(uint8_t *palette);
     int set_thermal_palette(uint8_t palette);
+    bool thermal_palette_failed(uint8_t *palette);
     int set_inverted(bool inverted);
     APC_Tracking &tracking() { return _tracking; }
 #if APCAM_HAVE_OPTICAL_FLOW
@@ -91,7 +93,7 @@ private:
     ca_media_config _config {};
     bool _inverted = false;
     uint8_t _cached_gain = 0, _cached_palette = 0;
-    bool _cached_thermal = false;
+    bool _have_cached_gain = false, _have_cached_palette = false;
     int _want_gain = -1, _want_palette = -1; // -1: not checked
     bool _confirming = false;
     unsigned _gain_wait = 0, _palette_wait = 0;
