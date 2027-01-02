@@ -28,6 +28,9 @@
 #include <time.h>
 #include <unistd.h>
 static atomic_bool stopped;
+static atomic_bool throttled;
+/* Encoder channels in use: 1 when the 4K encoder is skipped (--no-4k). */
+static unsigned encoder_channels = 2;
 static atomic_uint overlay_request, overlay_done[2];
 static atomic_int overlay_error;
 static atomic_uint overlay_sequence;
@@ -40,6 +43,13 @@ static pthread_t isp_thread;
 static int thread_started;
 static pthread_t exposure_thread;
 static bool exposure_started;
+/* Vendor HotBalance: TempHigh 80 C, TempNormal 75 C, performance/efficient
+ * 30/5 fps. Kernel thermal trips: 80/105/120 C. */
+static const int THERMAL_THROTTLE_MC = 80000;
+static const int THERMAL_RESUME_MC = 75000;
+static const int THERMAL_STOP_MC = 95000;
+static const int THERMAL_START_MAX_MC = 90000;
+static const unsigned THERMAL_THROTTLE_DIVISOR = 6;
 static uint64_t mono_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -239,8 +249,10 @@ static void overlay_control(unsigned channel, AX_VIDEO_FRAME_S *frame, FILE *out
     }
     if (error) atomic_store(&overlay_error,error);
     atomic_store(&overlay_done[channel],request);
-    if (request!=overlay_acked && atomic_load(&overlay_done[0])==request &&
-        atomic_load(&overlay_done[1])==request) {
+    bool all_done=true;
+    for (unsigned c=0;c<encoder_channels;c++)
+        all_done=all_done && atomic_load(&overlay_done[c])==request;
+    if (request!=overlay_acked && all_done) {
         struct ca_z1_native_header h={CA_Z1_NATIVE_OVERLAY_MAGIC,0,
             atomic_load(&overlay_sequence),
             (uint32_t)(atomic_load(&overlay_error)),request&1};
@@ -331,10 +343,26 @@ static void *encode(void *opaque) {
     int r;
     struct overlay_cache cross= {};
     uint64_t deadline = framed ? UINT64_MAX : mono_ms() + 15000, first_pts = 0;
+    uint64_t source_frames = 0;
+    unsigned throttled_frames = 0;
+    int t = 999999;
     while (worker->frames < worker->limit && !stopped && mono_ms() < deadline) {
-        if (temp() >= 75000) {
-            puts("thermal stop");
-            goto failed;
+        if (source_frames % 30 == 0) {
+            t = temp();
+            if (t == 999999 || t >= THERMAL_STOP_MC) {
+                printf("thermal stop temp=%d\n", t);
+                puts("thermal stop");
+                goto failed;
+            }
+            if (framed && c == 0) {
+                if (!atomic_load(&throttled) && t >= THERMAL_THROTTLE_MC) {
+                    atomic_store(&throttled, true);
+                    printf("thermal throttle on temp=%d\n", t);
+                } else if (atomic_load(&throttled) && t <= THERMAL_RESUME_MC) {
+                    atomic_store(&throttled, false);
+                    printf("thermal throttle off temp=%d\n", t);
+                }
+            }
         }
         unsigned vin = c ? 0 : 1, w = c ? 3840 : 1920, h = c ? 2160 : 1080;
         union {
@@ -347,6 +375,7 @@ static void *encode(void *opaque) {
             printf("GetYuvFrame vin=%u r=%08x\n", vin, r);
             goto failed;
         }
+        uint64_t source_frame = source_frames++;
         AX_VIDEO_FRAME_S *v = &f.info.tFrameInfo.stVFrame;
         if (!worker->frames)
             printf("YUV vin=%u %ux%u stride=%u size=%u\n", vin, v->u32Width, v->u32Height,
@@ -355,10 +384,27 @@ static void *encode(void *opaque) {
             call("AX_VIN_ReleaseYuvFrame", 0, vin, (uintptr_t)&f, 0);
             goto failed;
         }
+        /* Image tracking discards images older than 250 ms, so the
+         * low-resolution luma copy keeps its full 15 Hz rate while the
+         * encoder is thermally throttled. */
+        if (framed && c == 0 && source_frame % 2 == 0) publish_tracking_luma(v, worker->out);
+        if (framed && atomic_load(&throttled) && source_frame % THERMAL_THROTTLE_DIVISOR) {
+            if (c == 0) read_overlay_request();
+            if (call("AX_VIN_ReleaseYuvFrame", 0, vin, (uintptr_t)&f, 0))
+                goto failed;
+            continue;
+        }
         if (framed) {
-            if(c==0 && worker->frames%2==0) publish_tracking_luma(v,worker->out);
             if (c==0) read_overlay_request();
             overlay_frame(c,v,worker->out,&cross);
+        }
+        /* The 30-frame GOP lasts 6 s at the throttled rate; request a
+         * keyframe once a second so recordings and viewers start promptly. */
+        if (framed && atomic_load(&throttled)) {
+            if (throttled_frames++ % (30 / THERMAL_THROTTLE_DIVISOR) == 0)
+                ((fn4)sym("AX_VENC_RequestIDR"))(c, 1, 0, 0);
+        } else {
+            throttled_frames = 0;
         }
         r = ((fn4)sym("AX_VENC_SendFrame"))(c, (uintptr_t)&f.info.tFrameInfo, 1000, 0);
         int released = call("AX_VIN_ReleaseYuvFrame", 0, vin, (uintptr_t)&f, 0);
@@ -401,7 +447,7 @@ static void *encode(void *opaque) {
         worker->bytes += n;
         if (worker->frames % 30 == 0)
             printf("stream=%u frames=%u bytes=%zu temp=%d pts_span_us=%llu\n", c, worker->frames,
-                   worker->bytes, temp(), (unsigned long long)(pts - first_pts));
+                   worker->bytes, t, (unsigned long long)(pts - first_pts));
     }
     ca_overlay_free(cross.bits);
     return NULL;
@@ -419,12 +465,20 @@ static int sensor_orientation(void **sensor, bool inverted)
     return result;
 }
 int main(int argc, char **argv) {
-    if ((argc != 3 && argc != 4) || (argc == 4 && strcmp(argv[3], "--inverted"))) {
-        fprintf(stderr, "usage: %s {fd:3 0 | output-prefix frame-count} [--inverted]\n", argv[0]);
+    bool inverted = false, no4k = false;
+    bool valid_args = argc >= 3;
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--inverted")) inverted = true;
+        else if (!strcmp(argv[i], "--no-4k")) no4k = true;
+        else valid_args = false;
+    }
+    if (!valid_args) {
+        fprintf(stderr, "usage: %s {fd:3 0 | output-prefix frame-count} [--inverted] [--no-4k]\n", argv[0]);
         return 2;
     }
-    bool inverted = argc == 4;
     bool framed = !strcmp(argv[1], "fd:3");
+    unsigned nchan = (framed && no4k) ? 1 : 2;
+    encoder_channels = nchan;
     unsigned limit = (unsigned)atoi(argv[2]);
     if (!limit && framed)
         limit = ~0U;
@@ -447,8 +501,9 @@ int main(int argc, char **argv) {
         if (framed)
             setbuf(out[c], NULL);
     }
-    if (temp() >= 70000) {
-        fprintf(stderr, "too hot or sensor unavailable\n");
+    int start_temp = temp();
+    if (start_temp == 999999 || start_temp >= THERMAL_START_MAX_MC) {
+        fprintf(stderr, "too hot or sensor unavailable temp=%d\n", start_temp);
         return 2;
     }
     if (exclusive_owner())
@@ -548,7 +603,8 @@ int main(int argc, char **argv) {
 
     AX_VENC_MOD_ATTR_S mod = {.enVencType = VENC_VIDEO_ENCODER};
     CALL(AX_VENC_Init, &mod, 0, 0, 0);
-    for (unsigned c = 0; c < 2; c++) {
+    printf("channels=%u (4K encoder %s)\n", nchan, nchan == 2 ? "on" : "off");
+    for (unsigned c = 0; c < nchan; c++) {
         unsigned w = c ? 3840 : 1920, h = c ? 2160 : 1080;
         AX_VENC_CHN_ATTR_S attr = {};
         attr.stVencAttr.enType = PT_H264;
@@ -592,7 +648,7 @@ int main(int argc, char **argv) {
     struct encoder_worker workers[2] = {};
     pthread_t encoders[2];
     unsigned started = 0;
-    for (unsigned c = 0; c < 2; c++) {
+    for (unsigned c = 0; c < nchan; c++) {
         workers[c] =
             (struct encoder_worker){.channel = c, .limit = limit, .out = out[c], .framed = framed};
         if (pthread_create(&encoders[c], NULL, encode, &workers[c])) {
@@ -601,16 +657,15 @@ int main(int argc, char **argv) {
         }
         started++;
     }
-    for (unsigned c = 0; c < started; c++)
+    bool failed = false, complete = true;
+    for (unsigned c = 0; c < started && c < nchan; c++) {
         pthread_join(encoders[c], NULL);
-    for (unsigned c = 0; c < 2; c++) {
         frames[c] = workers[c].frames;
         bytes[c] = workers[c].bytes;
+        failed = failed || workers[c].failed;
+        complete = complete && frames[c] == limit;
     }
-    result = started == 2 && !workers[0].failed && !workers[1].failed &&
-                     ((frames[0] == limit && frames[1] == limit) || (framed && stopped))
-                 ? 0
-                 : 1;
+    result = started == nchan && !failed && (complete || (framed && stopped)) ? 0 : 1;
 
     }
 cleanup:

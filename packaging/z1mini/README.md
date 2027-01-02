@@ -97,7 +97,8 @@ does not report automatic mount detection. The retained-ISP package supports
 upright video only.
 
 Native capture owns the sensor/ISP and hardware encoders. It requires a CPU
-temperature below 70 C to start and stops at 75 C, leaving web recovery
+temperature below 90 C to start. At 80 C it reduces the frame rate from 30 to
+5 fps, returns to the full rate at 75 C, and stops at 95 C, leaving web recovery
 available. The alternative retained-ISP package uses the vendor's fixed 1080p
 stream for both live video and recording, and serves the AP web UI on port 8080.
 Both variants ignore legacy app-selection settings and do not offer switching
