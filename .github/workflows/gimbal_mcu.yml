@@ -1,0 +1,75 @@
+name: Gimbal MCU tests
+# The short set for each change, in four parallel jobs. Everything, which takes a day of processor time, only by hand.
+# The manufacturer's image is not in the repository. The cases that need it are shown as skipped, never as passed.
+on:
+  push:
+    paths: ['gimbal_mcu/**', 'include/apcam/gimbal*', 'camera_app/**/*gimbal_mcu*', 'tools/dev.mk', '.github/workflows/gimbal_mcu.yml']
+  pull_request:
+    paths: ['gimbal_mcu/**', 'include/apcam/gimbal*', 'camera_app/**/*gimbal_mcu*', 'tools/dev.mk', '.github/workflows/gimbal_mcu.yml']
+  workflow_dispatch:
+    inputs:
+      everything:
+        description: Also the broken versions and the long trials (hours)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: gimbal-mcu-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  TOOLCHAIN: gcc-arm-none-eabi-10-2020-q4-major
+  TOOLCHAIN_SHA256: 21134caa478bbf5352e239fbc6e2da3038f8d2207e089efc96c3b55f1edcd618
+  SHARDS: ${{ inputs.everything && 16 || 4 }}
+  SET: ${{ inputs.everything && ' ' || '--ci' }}
+
+jobs:
+  tests:
+    name: part ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.everything && 350 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.everything && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || '[1,2,3,4]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: toolchain
+        with:
+          path: ~/${{ env.TOOLCHAIN }}
+          key: ${{ env.TOOLCHAIN_SHA256 }}
+      - name: Install the Arm compiler
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL --retry 3 -o /tmp/arm.tar.bz2 "https://developer.arm.com/-/media/Files/downloads/gnu-rm/10-2020q4/$TOOLCHAIN-x86_64-linux.tar.bz2"
+          echo "$TOOLCHAIN_SHA256  /tmp/arm.tar.bz2" | sha256sum --check
+          tar -xjf /tmp/arm.tar.bz2 -C ~
+      - name: Put the compiler where the makefiles look for it, and install the emulator
+        run: |
+          sudo ln -s ~/"$TOOLCHAIN" /opt/"$TOOLCHAIN"
+          python3 -m venv ~/emulator
+          ~/emulator/bin/pip install -q unicorn==2.1.4 -r gimbal_mcu/sim/requirements.txt
+          echo "GIMBAL_MCU_PYTHON=$HOME/emulator/bin/python" >> "$GITHUB_ENV"
+          echo "GIMBAL_MUJOCO=$HOME/emulator" >> "$GITHUB_ENV"
+      - name: Run this part
+        run: python3 gimbal_mcu/tests/run_all.py $SET --shard ${{ matrix.shard }}/$SHARDS --results results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gimbal-mcu-results-${{ matrix.shard }}
+          path: results.json
+
+  verdict:
+    name: all parts together
+    if: always()
+    needs: tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gimbal-mcu-results-*
+          path: results
+      - name: Every case ran, and the parts of the long ones add up
+        run: python3 gimbal_mcu/tests/run_all.py $SET --merge results/*/results.json
