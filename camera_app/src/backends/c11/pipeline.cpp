@@ -1,5 +1,6 @@
 #include "pipeline.h"
 #include "camera_app/log.h"
+#include <cstdio>
 #include <unistd.h>
 #include <cstring>
 
@@ -63,7 +64,11 @@ bool C11Pipeline::open()
 {
     CHECK(vendor_isp_init());
     initialized++;
-    c11_isp_file tuning{0, "/mnt/app/isp/isp_imx415_hdr_004014_003.cfg"};
+    // 0.3.6 ships an HDR tuning file; 0.3.8 dropped it and tunes the IMX415 with the other one.
+    static const char hdr_tuning[] = "/mnt/app/isp/isp_imx415_hdr_004014_003.cfg";
+    c11_isp_file tuning{0, ""};
+    snprintf(tuning.path, sizeof(tuning.path), "%s",
+             access(hdr_tuning, R_OK) == 0 ? hdr_tuning : "/mnt/app/isp/isp_imx415_002021_001.cfg");
     CHECK(vendor_isp_set_ae(C11_ISP_CONFIG_FILE, &tuning));
     CHECK(vendor_isp_set_awb(C11_ISP_CONFIG_FILE, &tuning));
     CHECK(vendor_isp_set_iq(C11_ISP_CONFIG_FILE, &tuning));

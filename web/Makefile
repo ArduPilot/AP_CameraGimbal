@@ -284,8 +284,8 @@ ifeq ($(CAMERA_BACKEND),c11)
 override WEB_CXXFLAGS += -Wno-unused-function
 endif
 
-# SkyDroid C11: ARMv7 hard-float glibc (Bootlin arm-linux- toolchain, same as
-# A8/ZT30). Shares the backend-independent MAVLink "all" headers with z1mini.
+# SkyDroid C11: ARMv7 hard-float glibc 2.35 (Bootlin arm-linux- toolchain, newer
+# than the A8/ZT30 one). Shares the backend-independent MAVLink "all" headers with z1mini.
 C11_CROSS_COMPILE ?= arm-linux-
 C11_MAVLINK := ../camera_app/build/mavlink/all/include
 c11-web: mt11-web.cpp ../include/apcam/c11_bundle.h gcu_manifest.h z1mini_mavlink.h $(VERSION_HEADER) $(ICON_HEADER) $(WEBROOT_HEADER) $(VPN_HEADER) $(APCAM_HEADERS) $(wildcard APC_*.h) $(C11_MAVLINK)/all/mavlink.h Makefile
